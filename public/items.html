@@ -124,6 +124,37 @@
     </div>
   </div>
 
+  <div class="modal fade" id="history-modal" tabindex="-1" aria-labelledby="history-title" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h2 class="modal-title h6" id="history-title">Stock history</h2>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <p class="mb-1"><strong id="history-code"></strong></p>
+          <p id="history-description" class="hint mb-2"></p>
+          <p id="history-check" class="small mb-3"></p>
+          <p id="history-error" class="status-bad small" role="alert" hidden></p>
+          <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+              <thead>
+                <tr><th>Date</th><th>Type</th><th class="num">Quantity</th><th class="num">On hand after</th><th>By</th><th>Document or reason</th></tr>
+              </thead>
+              <tbody id="history-rows"></tbody>
+            </table>
+          </div>
+          <p id="history-empty" class="hint mt-3 mb-0" hidden>No stock movements yet.</p>
+          <p id="history-more" class="hint mt-3 mb-0" hidden>Only the latest 500 movements are listed. The On hand after column still counts all of them.</p>
+          <p class="hint mt-3 mb-0">Reserved units are not listed here: they are still on the shelf until they are issued.</p>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script src="/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
   <script src="/js/common.js"></script>
   <script src="/js/items.js"></script>

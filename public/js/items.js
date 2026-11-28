@@ -8,11 +8,15 @@ const lowOnly = document.getElementById('low-only');
 const adjustForm = document.getElementById('adjust-form');
 const adjustError = document.getElementById('adjust-error');
 const adjustModal = new bootstrap.Modal(document.getElementById('adjust-modal'));
+const historyModal = new bootstrap.Modal(document.getElementById('history-modal'));
+const historyRows = document.getElementById('history-rows');
+const historyError = document.getElementById('history-error');
 const field = (id) => document.getElementById(id);
 
 let items = [];
 let canEdit = false;
 let canAdjust = false;
+let canHistory = false;
 let editingId = null;
 let adjustingId = null;
 
@@ -34,7 +38,8 @@ function render() {
       h('td', { class: 'num' }, qty(i.ReorderPoint)),
       h('td', { class: 'num' }, i.LeadTimeDays),
       h('td', { class: 'text-end text-nowrap' },
-        canEdit ? h('button', { class: 'btn btn-sm btn-outline-secondary', type: 'button', onclick: () => openForm(i) }, 'Edit') : null,
+        canHistory ? h('button', { class: 'btn btn-sm btn-outline-secondary', type: 'button', onclick: () => openHistory(i) }, 'History') : null,
+        canEdit ? h('button', { class: 'btn btn-sm btn-outline-secondary ms-1', type: 'button', onclick: () => openForm(i) }, 'Edit') : null,
         canAdjust ? h('button', { class: 'btn btn-sm btn-outline-secondary ms-1', type: 'button', onclick: () => openAdjust(i) }, 'Adjust') : null));
     return row;
   }));
@@ -110,6 +115,41 @@ adjustForm.addEventListener('submit', async (event) => {
   }
 });
 
+// Read-only stock history of one item: every movement in the stock log, newest first.
+// Reserved units are not movements, so they are not listed.
+const MOVEMENT_LABELS = { opening: 'Opening balance', receipt: 'Received', issue: 'Issued', return: 'Returned', adjustment: 'Adjusted' };
+const signed = (n) => `${n > 0 ? '+' : ''}${qty(n)}`;
+
+async function openHistory(item) {
+  document.getElementById('history-code').textContent = item.Code;
+  document.getElementById('history-description').textContent = item.Description;
+  document.getElementById('history-check').textContent = '';
+  document.getElementById('history-empty').hidden = true;
+  document.getElementById('history-more').hidden = true;
+  historyRows.replaceChildren();
+  showError(historyError, '');
+  historyModal.show();
+  try {
+    const data = await api(`/api/items/${item.ItemId}/history`);
+    const check = document.getElementById('history-check');
+    check.className = `small mb-3 ${data.matches ? 'status-ok' : 'status-bad'}`;
+    check.textContent = data.matches
+      ? `The stock log adds up to On hand: ${qty(data.logTotal)} ${data.item.Unit}.`
+      : `The stock log adds up to ${qty(data.logTotal)} but On hand is ${qty(data.item.OnHand)}. A movement is missing from the log. Ask the warehouse to check it.`;
+    historyRows.replaceChildren(...data.rows.map((r) => h('tr', null,
+      h('td', { class: 'text-nowrap' }, r.CreatedAt.slice(0, 16)),
+      h('td', { class: 'text-nowrap' }, MOVEMENT_LABELS[r.TxType] || r.TxType),
+      h('td', { class: 'num' }, signed(r.Quantity)),
+      h('td', { class: 'num' }, qty(r.OnHandAfter)),
+      h('td', null, r.CreatedByName),
+      h('td', null, [r.Note, r.ProjectCode].filter(Boolean).join(' · ')))));
+    document.getElementById('history-empty').hidden = data.rows.length > 0;
+    document.getElementById('history-more').hidden = !data.truncated;
+  } catch (err) {
+    showError(historyError, err.message);
+  }
+}
+
 async function load() {
   items = await api(canEdit ? '/api/items?all=1' : '/api/items');
   render();
@@ -119,6 +159,7 @@ async function start() {
   const user = await startPage();
   canEdit = user.role === 'owner' || user.role === 'custodian';
   canAdjust = user.role === 'custodian';
+  canHistory = ['owner', 'custodian', 'purchaser'].includes(user.role);
   const add = document.getElementById('add');
   add.hidden = !canEdit;
   add.addEventListener('click', () => openForm(null));

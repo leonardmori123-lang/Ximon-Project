@@ -3,9 +3,11 @@ const { ROLES, requireLogin, requireRole } = require('../auth');
 const { parseId } = require('../services/errors');
 const { listItems, createItem, updateItem } = require('../services/items');
 const { adjustStock } = require('../services/adjustments');
+const { getItemHistory } = require('../services/stockHistory');
 
 const router = express.Router();
 const EDITORS = [ROLES.OWNER, ROLES.CUSTODIAN];
+const HISTORY_VIEWERS = [ROLES.OWNER, ROLES.CUSTODIAN, ROLES.PURCHASER];
 
 // Everyone logged in can read the list. Editors also see inactive items with ?all=1.
 router.get('/', requireLogin, (req, res) => {
@@ -19,6 +21,11 @@ router.post('/', requireRole(...EDITORS), (req, res) => {
 
 router.put('/:id', requireRole(...EDITORS), (req, res) => {
   res.json(updateItem(parseId(req.params.id), req.body));
+});
+
+// The stock log of one item, newest first, with On hand after each row. Read-only.
+router.get('/:id/history', requireRole(...HISTORY_VIEWERS), (req, res) => {
+  res.json(getItemHistory(parseId(req.params.id)));
 });
 
 // The custodian fixes a wrong count. Body: { counted, reason }.
