@@ -68,7 +68,8 @@ Test users (password is `SEED_PASSWORD` from `.env`, default `ximon123`): `owner
 - Cost is not charged to the project when items are issued, because items have no cost. The budget check counts approved purchase requisitions and purchase orders only (see the budget rule above).
 - A requisition that is partly fulfilled or fulfilled cannot be cancelled. The rest of a partly fulfilled requisition stays open until the missing items are delivered.
 - There is no change-password screen. The test users keep the password from `SEED_PASSWORD` until someone changes it in the database.
-- Sessions are kept in memory, so restarting the server logs everyone out. The app has been tried on a PC only, not on a phone.
+- Sessions are kept in memory, so restarting the server logs everyone out. The app was tried on a PC and on a phone over the same Wi-Fi. The phone cannot reach it on a network that blocks devices from talking to each other.
+- Low-stock notification: sent once, in the app only (no email or SMS), when Available drops to the reorder point after an RF approval or a count adjustment. It does not fire when a reorder point is raised or an item is created already Low; the Low badge covers those. There is no "back to normal" notice. Stock history: one item at a time, the latest 500 rows, no date filter or export.
 
 ## Change log
 

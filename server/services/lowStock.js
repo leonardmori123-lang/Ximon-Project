@@ -1,5 +1,9 @@
 // Low-stock alert. Tells the owner and every purchaser when an item's Available drops to its reorder point.
 //
+//   const checkLow = watchLowStock(itemId);   // just before the change
+//   db.run('UPDATE Item SET ...');            // a change that can lower Available
+//   checkLow();                               // sends the alert only if the item just became Low
+//
 // It alerts once per drop: only when the item was not Low before the change and is Low after it.
 // An item that is already Low is not announced again by every later approval. When stock is
 // brought back above the reorder point and then drops again, it alerts again.
