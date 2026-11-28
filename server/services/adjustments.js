@@ -3,12 +3,14 @@
 // On hand, and logs it in StockTransaction as an 'adjustment' with the reason as the note.
 //   Quantity in the log = counted minus the On hand before. Negative when stock goes down, the same
 //   way issue rows are negative, so the log still adds up to On hand.
-// The On hand update, the log row and the owner's notification happen in one transaction, so a
+// The On hand update, the log row and the notifications (the owner's notice, and the low-stock alert
+// when the new count leaves Available at or below the reorder point) happen in one transaction, so a
 // refused or failed adjustment changes nothing and sends nothing.
 const db = require('../db');
 const { HttpError } = require('./errors');
 const { hasTwoDecimals } = require('./stockRules');
 const { notifyRole } = require('./notifications');
+const { watchLowStock } = require('./lowStock');
 
 const isId = (n) => Number.isInteger(n) && n > 0;
 
@@ -43,6 +45,7 @@ function adjustStock(input) {
       throw new HttpError(400, `${row.Reserved} ${row.Reserved === 1 ? 'unit is' : 'units are'} reserved for requisitions, so the count cannot be below ${row.Reserved}.`);
     }
     const change = Math.round((count - row.OnHand) * 100) / 100;
+    const checkLow = watchLowStock(itemId);
     db.run('UPDATE Item SET OnHand = ROUND(@count, 2) WHERE ItemId = @itemId', { count, itemId });
     const { lastId } = db.run(
       `INSERT INTO StockTransaction (ItemId, TxType, Quantity, CreatedBy, Note)
@@ -55,6 +58,7 @@ function adjustStock(input) {
     notifyRole('owner',
       `${row.Code} was adjusted by ${custodian.FullName}: On hand went from ${row.OnHand} to ${OnHand}. Reason: ${note}`,
       '/items.html');
+    checkLow(); // a count that leaves Available at or below the reorder point also goes to the owner and purchasers
     return { transactionId: lastId, onHand: OnHand, change };
   });
 }
