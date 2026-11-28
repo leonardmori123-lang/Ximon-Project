@@ -10,13 +10,17 @@ const db = require('../db');
 const { HttpError } = require('./errors');
 const { hasTwoDecimals } = require('./stockRules');
 const { notifyRole } = require('./notifications');
-const { watchLowStock } = require('./lowStock');
+const { isItemLow, alertIfNewlyLow } = require('./lowStock');
 
-const isId = (n) => Number.isInteger(n) && n > 0;
+// An id is a whole number above zero.
+function isId(n) {
+  return Number.isInteger(n) && n > 0;
+}
 
 // Accepts a number (8, 2.5) or text that is a number ("8"). Anything else, including empty text, is refused.
 function readCount(value) {
-  const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  let n = value;
+  if (typeof value === 'string' && value.trim() !== '') n = Number(value);
   if (typeof n !== 'number' || !Number.isFinite(n)) throw new HttpError(400, 'Enter the counted quantity.');
   if (n < 0 || n > 1000000 || !hasTwoDecimals(n)) {
     throw new HttpError(400, 'The counted quantity must be zero or more, with at most 2 decimals.');
@@ -25,7 +29,11 @@ function readCount(value) {
 }
 
 function adjustStock(input) {
-  const { itemId, counted, reason, userId } = input || {};
+  const data = input || {};
+  const itemId = data.itemId;
+  const counted = data.counted;
+  const reason = data.reason;
+  const userId = data.userId;
   if (!isId(itemId)) throw new HttpError(400, 'adjustStock needs the itemId.');
   if (!isId(userId)) throw new HttpError(400, 'adjustStock needs the userId of the custodian.');
   const note = String(reason || '').trim();
@@ -42,24 +50,26 @@ function adjustStock(input) {
       throw new HttpError(400, 'The counted quantity is the same as On hand, so there is nothing to adjust.');
     }
     if (count < row.Reserved) {
-      throw new HttpError(400, `${row.Reserved} ${row.Reserved === 1 ? 'unit is' : 'units are'} reserved for requisitions, so the count cannot be below ${row.Reserved}.`);
+      let unitWords = 'units are';
+      if (row.Reserved === 1) unitWords = 'unit is';
+      throw new HttpError(400, `${row.Reserved} ${unitWords} reserved for requisitions, so the count cannot be below ${row.Reserved}.`);
     }
     const change = Math.round((count - row.OnHand) * 100) / 100;
-    const checkLow = watchLowStock(itemId);
+    const wasLow = isItemLow(itemId); // remember this before changing the stock
     db.run('UPDATE Item SET OnHand = ROUND(@count, 2) WHERE ItemId = @itemId', { count, itemId });
-    const { lastId } = db.run(
+    const saved = db.run(
       `INSERT INTO StockTransaction (ItemId, TxType, Quantity, CreatedBy, Note)
        VALUES (@itemId, 'adjustment', @change, @userId, @note)`,
       { itemId, change, userId, note }
     );
-    const { OnHand } = db.get('SELECT OnHand FROM Item WHERE ItemId = @itemId', { itemId });
+    const newOnHand = db.get('SELECT OnHand FROM Item WHERE ItemId = @itemId', { itemId }).OnHand;
 
     // The proposal says count differences are flagged for the owner.
     notifyRole('owner',
-      `${row.Code} was adjusted by ${custodian.FullName}: On hand went from ${row.OnHand} to ${OnHand}. Reason: ${note}`,
+      `${row.Code} was adjusted by ${custodian.FullName}: On hand went from ${row.OnHand} to ${newOnHand}. Reason: ${note}`,
       '/items.html');
-    checkLow(); // a count that leaves Available at or below the reorder point also goes to the owner and purchasers
-    return { transactionId: lastId, onHand: OnHand, change };
+    alertIfNewlyLow(itemId, wasLow); // a count that leaves Available at or below the reorder point also goes to the owner and purchasers
+    return { transactionId: saved.lastId, onHand: newOnHand, change };
   });
 }
 

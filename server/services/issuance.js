@@ -54,6 +54,10 @@ function listSlips(user, status) {
   const params = {};
   if (status) { where.push('s.Status = @status'); params.status = status; }
   if (user.role === 'foreman') { where.push('r.RequestedBy = @userId'); params.userId = user.id; }
+  let whereSql = '';
+  if (where.length > 0) {
+    whereSql = 'WHERE ' + where.join(' AND ');
+  }
   return db.all(
     `SELECT s.SlipId, s.SlipNumber, s.Status, r.RequisitionId, r.RfNumber, p.Code AS ProjectCode,
             u.FullName AS RequestedByName, substr(s.PreparedAt, 1, 16) AS PreparedAt,
@@ -62,7 +66,7 @@ function listSlips(user, status) {
      JOIN Requisition r ON r.RequisitionId = s.RequisitionId
      JOIN Project p ON p.ProjectId = r.ProjectId
      JOIN AppUser u ON u.UserId = r.RequestedBy
-     ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+     ${whereSql}
      ORDER BY s.SlipId DESC`,
     params
   );
@@ -72,7 +76,7 @@ function getSlip(user, id) {
   const row = db.get(`${SLIP_HEADER_SQL} WHERE s.SlipId = @id`, { id });
   if (!row) throw new HttpError(404, 'Slip not found.');
   assertCanView(user, row);
-  const slip = { ...row };
+  const slip = Object.assign({}, row); // a copy of the row, so we can add more to it
   slip.lines = db.all(
     `SELECT l.SlipLineId, i.Code, i.Description, i.Unit, l.Quantity
      FROM IssuanceLine l JOIN Item i ON i.ItemId = l.ItemId
@@ -105,10 +109,11 @@ function prepareSlip(user, requisitionId) {
     if (!lines.length) throw new HttpError(409, 'Nothing is reserved and waiting to be released.');
 
     const slipNumber = nextNumber('IS');
-    const { lastId: slipId } = db.run(
+    const saved = db.run(
       'INSERT INTO IssuanceSlip (SlipNumber, RequisitionId, PreparedBy) VALUES (@slipNumber, @requisitionId, @userId)',
       { slipNumber, requisitionId, userId: user.id }
     );
+    const slipId = saved.lastId;
     for (const line of lines) {
       db.run(
         `INSERT INTO IssuanceLine (SlipId, RequisitionLineId, ItemId, Quantity)
@@ -130,12 +135,12 @@ function explainNoChange(id, needStatus) {
 // The custodian hands the items to the requestor. Stock is not deducted yet.
 function releaseSlip(user, id) {
   return db.transaction(() => {
-    const { changes } = db.run(
+    const result = db.run(
       `UPDATE IssuanceSlip SET Status = 'released', ReleasedBy = @userId, ReleasedAt = ${NOW}
        WHERE SlipId = @id AND Status = 'prepared'`,
       { id, userId: user.id }
     );
-    if (changes === 0) throw explainNoChange(id, 'prepared');
+    if (result.changes === 0) throw explainNoChange(id, 'prepared');
     addDocHistory('IS', id, 'prepared', 'released', user.id, null);
     const slip = db.get(
       `SELECT s.SlipNumber, r.RequestedBy FROM IssuanceSlip s
@@ -150,8 +155,8 @@ function releaseSlip(user, id) {
 // A slip made by mistake can be cancelled until the items are released.
 function cancelSlip(user, id) {
   return db.transaction(() => {
-    const { changes } = db.run(`UPDATE IssuanceSlip SET Status = 'cancelled' WHERE SlipId = @id AND Status = 'prepared'`, { id });
-    if (changes === 0) throw explainNoChange(id, 'prepared');
+    const result = db.run(`UPDATE IssuanceSlip SET Status = 'cancelled' WHERE SlipId = @id AND Status = 'prepared'`, { id });
+    if (result.changes === 0) throw explainNoChange(id, 'prepared');
     addDocHistory('IS', id, 'prepared', 'cancelled', user.id, null);
     return { id, status: 'cancelled' };
   });
@@ -190,7 +195,8 @@ function updateRequisitionStatus(head, userId) {
     'SELECT COUNT(*) AS n FROM RequisitionLine WHERE RequisitionId = @rid AND QtyIssued + 0.001 < Quantity',
     { rid: head.RequisitionId }
   ).n;
-  const nextStatus = remaining > 0 ? 'partly_fulfilled' : 'fulfilled';
+  let nextStatus = 'fulfilled';
+  if (remaining > 0) nextStatus = 'partly_fulfilled';
   const rf = db.get('SELECT Status FROM Requisition WHERE RequisitionId = @rid', { rid: head.RequisitionId });
   if (rf.Status !== nextStatus) {
     db.run(`UPDATE Requisition SET Status = @status, UpdatedAt = ${NOW} WHERE RequisitionId = @rid`,

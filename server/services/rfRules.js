@@ -5,14 +5,22 @@ const { hasTwoDecimals } = require('./stockRules');
 const URGENCY = ['low', 'normal', 'high', 'urgent'];
 const STATUSES = ['pending', 'approved', 'returned', 'cancelled', 'partly_fulfilled', 'fulfilled'];
 
+// 5 becomes "05".
+function twoDigits(n) {
+  return String(n).padStart(2, '0');
+}
+
+// A date as text, like 2026-11-29.
 function todayString(d = new Date()) {
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return `${d.getFullYear()}-${twoDigits(d.getMonth() + 1)}-${twoDigits(d.getDate())}`;
 }
 
 function isRealDate(text) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
-  const [y, m, d] = text.split('-').map(Number);
+  const parts = text.split('-'); // ["2026", "11", "29"]
+  const y = Number(parts[0]);
+  const m = Number(parts[1]);
+  const d = Number(parts[2]);
   const date = new Date(y, m - 1, d);
   return date.getFullYear() === y && date.getMonth() === m - 1 && date.getDate() === d;
 }
@@ -38,7 +46,7 @@ function validateRfInput(body, today = todayString()) {
   if (input.lines.length > 100) throw new HttpError(400, 'A requisition can have at most 100 items.');
 
   const lines = [];
-  const seen = new Set();
+  const seen = []; // item ids already listed
   for (const line of input.lines) {
     const itemId = Number(line && line.itemId);
     const quantity = Number(line && line.quantity);
@@ -46,8 +54,8 @@ function validateRfInput(body, today = todayString()) {
     if (!(quantity > 0) || quantity > 1000000 || !hasTwoDecimals(quantity)) {
       throw new HttpError(400, 'Each quantity must be above zero, with at most 2 decimals.');
     }
-    if (seen.has(itemId)) throw new HttpError(400, 'An item is listed twice. Combine it into one line.');
-    seen.add(itemId);
+    if (seen.includes(itemId)) throw new HttpError(400, 'An item is listed twice. Combine it into one line.');
+    seen.push(itemId);
     lines.push({ itemId, quantity });
   }
 

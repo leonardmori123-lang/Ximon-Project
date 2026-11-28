@@ -2,7 +2,8 @@ const { HttpError } = require('./errors');
 const { hasTwoDecimals } = require('./stockRules');
 
 // Checks the item form. Quantities on hand and reserved are never part of it.
-function validateItemInput(body, { creating }) {
+function validateItemInput(body, options) {
+  const creating = options.creating; // true when adding a new item
   const input = body || {};
   const item = {};
 
@@ -23,18 +24,23 @@ function validateItemInput(body, { creating }) {
   if (location.length > 60) throw new HttpError(400, 'Location can be up to 60 characters.');
   item.location = location || null;
 
-  item.reorderPoint = Number(input.reorderPoint === undefined || input.reorderPoint === '' ? 0 : input.reorderPoint);
+  let reorderPoint = input.reorderPoint;
+  if (reorderPoint === undefined || reorderPoint === '') reorderPoint = 0; // empty means 0
+  item.reorderPoint = Number(reorderPoint);
   if (!(item.reorderPoint >= 0) || item.reorderPoint > 1000000 || !hasTwoDecimals(item.reorderPoint)) {
     throw new HttpError(400, 'Reorder point must be zero or more, with at most 2 decimals.');
   }
 
-  item.leadTimeDays = Number(input.leadTimeDays === undefined || input.leadTimeDays === '' ? 0 : input.leadTimeDays);
+  let leadTimeDays = input.leadTimeDays;
+  if (leadTimeDays === undefined || leadTimeDays === '') leadTimeDays = 0; // empty means 0
+  item.leadTimeDays = Number(leadTimeDays);
   if (!Number.isInteger(item.leadTimeDays) || item.leadTimeDays < 0 || item.leadTimeDays > 1000) {
     throw new HttpError(400, 'Lead time must be a whole number of days, 0 to 1000.');
   }
 
   item.isTool = Boolean(input.isTool);
-  item.isActive = creating ? true : input.isActive !== false;
+  item.isActive = true;
+  if (!creating && input.isActive === false) item.isActive = false;
   return item;
 }
 

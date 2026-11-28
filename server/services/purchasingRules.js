@@ -20,17 +20,20 @@ const DECISIONS = {
 
 // Turns an empty text into null, and refuses text longer than the limit.
 function optionalText(value, max, label) {
-  const text = String(value == null ? '' : value).trim();
+  let text = '';
+  if (value !== null && value !== undefined) text = String(value).trim();
   if (text.length > max) throw new HttpError(400, `${label} can be up to ${max} characters.`);
   return text || null;
 }
 
 // Checks the supplier form.
-function validateSupplierInput(body, { creating }) {
+function validateSupplierInput(body, options) {
+  const creating = options.creating; // true when adding a new supplier
   const input = body || {};
   const supplier = {};
 
-  supplier.name = String(input.name == null ? '' : input.name).trim();
+  supplier.name = '';
+  if (input.name !== null && input.name !== undefined) supplier.name = String(input.name).trim();
   if (!supplier.name || supplier.name.length > 100) throw new HttpError(400, 'Enter the supplier name, up to 100 characters.');
 
   supplier.contactPerson = optionalText(input.contactPerson, 100, 'Contact person');
@@ -42,12 +45,15 @@ function validateSupplierInput(body, { creating }) {
   supplier.address = optionalText(input.address, 200, 'Address');
   supplier.paymentTerms = optionalText(input.paymentTerms, 100, 'Payment terms');
 
-  supplier.leadTimeDays = Number(input.leadTimeDays === undefined || input.leadTimeDays === '' ? 0 : input.leadTimeDays);
+  let leadTimeDays = input.leadTimeDays;
+  if (leadTimeDays === undefined || leadTimeDays === '') leadTimeDays = 0; // empty means 0
+  supplier.leadTimeDays = Number(leadTimeDays);
   if (!Number.isInteger(supplier.leadTimeDays) || supplier.leadTimeDays < 0 || supplier.leadTimeDays > 1000) {
     throw new HttpError(400, 'Lead time must be a whole number of days, 0 to 1000.');
   }
 
-  supplier.isActive = creating ? true : input.isActive !== false;
+  supplier.isActive = true;
+  if (!creating && input.isActive === false) supplier.isActive = false;
   return supplier;
 }
 
@@ -63,14 +69,16 @@ function checkUnitPrice(value) {
 // Returns [{ prLineId, unitPriceCentavos }].
 function validatePriceLines(lines, prLineIds) {
   if (!Array.isArray(lines) || lines.length === 0) throw new HttpError(400, 'Enter a price for every line.');
-  const seen = new Set();
-  const checked = lines.map((line) => {
-    const prLineId = Number((line || {}).prLineId);
+  const seen = []; // line ids already checked
+  const checked = [];
+  for (const line of lines) {
+    const entry = line || {}; // use an empty object if the line is missing
+    const prLineId = Number(entry.prLineId);
     if (!prLineIds.includes(prLineId)) throw new HttpError(400, 'One of the lines does not belong to this purchase requisition.');
-    if (seen.has(prLineId)) throw new HttpError(400, 'A line was sent twice.');
-    seen.add(prLineId);
-    return { prLineId, unitPriceCentavos: checkUnitPrice(line.unitPriceCentavos) };
-  });
+    if (seen.includes(prLineId)) throw new HttpError(400, 'A line was sent twice.');
+    seen.push(prLineId);
+    checked.push({ prLineId, unitPriceCentavos: checkUnitPrice(line.unitPriceCentavos) });
+  }
   if (checked.length !== prLineIds.length) throw new HttpError(400, 'Enter a price for every line.');
   return checked;
 }
@@ -82,8 +90,13 @@ function lineTotal(quantity, unitPriceCentavos) {
 
 // Total of a purchase requisition, or null while any line has no price yet.
 function prTotal(lines) {
-  if (lines.length === 0 || lines.some((l) => l.UnitPriceCentavos == null)) return null;
-  return lines.reduce((sum, l) => sum + lineTotal(l.ShortQty, l.UnitPriceCentavos), 0);
+  if (lines.length === 0) return null;
+  let total = 0;
+  for (const line of lines) {
+    if (line.UnitPriceCentavos === null || line.UnitPriceCentavos === undefined) return null;
+    total = total + lineTotal(line.ShortQty, line.UnitPriceCentavos);
+  }
+  return total;
 }
 
 // The budget check for one PR. budgetCentavos is the project's material budget (0 means none was set, so
@@ -92,19 +105,34 @@ function prTotal(lines) {
 function budgetCheck(budgetCentavos, committedCentavos, prTotalCentavos) {
   const budgetSet = budgetCentavos > 0;
   const remainingCentavos = budgetCentavos - committedCentavos;
-  const overByCentavos = budgetSet && prTotalCentavos != null ? Math.max(0, prTotalCentavos - remainingCentavos) : 0;
+  const hasTotal = prTotalCentavos !== null && prTotalCentavos !== undefined;
+
+  let overByCentavos = 0;
+  if (budgetSet && hasTotal) {
+    overByCentavos = Math.max(0, prTotalCentavos - remainingCentavos);
+  }
+
+  let savedTotal = null;
+  if (hasTotal) savedTotal = prTotalCentavos;
+
   return {
-    budgetSet, budgetCentavos, committedCentavos, remainingCentavos,
-    prTotalCentavos: prTotalCentavos == null ? null : prTotalCentavos,
-    overByCentavos, overBudget: overByCentavos > 0,
+    budgetSet: budgetSet,
+    budgetCentavos: budgetCentavos,
+    committedCentavos: committedCentavos,
+    remainingCentavos: remainingCentavos,
+    prTotalCentavos: savedTotal,
+    overByCentavos: overByCentavos,
+    overBudget: overByCentavos > 0,
   };
 }
 
 // The reason for holding or cancelling: required, trimmed, up to 300 characters.
 function checkReason(value, action) {
-  const reason = String(value == null ? '' : value).trim();
+  let reason = '';
+  if (value !== null && value !== undefined) reason = String(value).trim();
   if (!reason || reason.length > MAX_REASON_LENGTH) {
-    const what = action === 'hold' ? 'putting it on hold' : 'cancelling it';
+    let what = 'cancelling it';
+    if (action === 'hold') what = 'putting it on hold';
     throw new HttpError(400, `Write the reason for ${what}, up to ${MAX_REASON_LENGTH} characters.`);
   }
   return reason;
@@ -125,7 +153,13 @@ function formatPesos(centavos) {
 // Approve needs a supplier and a price on every line (isPriced), so the screen can hide the button
 // and the route can refuse it.
 function ownerDecisions(status, isPriced) {
-  return Object.keys(DECISIONS).filter((action) => DECISIONS[action].from.includes(status) && (action !== 'approve' || isPriced));
+  const allowed = [];
+  for (const action of Object.keys(DECISIONS)) {
+    if (!DECISIONS[action].from.includes(status)) continue; // not allowed from this status
+    if (action === 'approve' && !isPriced) continue;        // cannot approve without prices
+    allowed.push(action);
+  }
+  return allowed;
 }
 
 // ---------- The purchase order ----------
@@ -133,7 +167,10 @@ function ownerDecisions(status, isPriced) {
 // A real calendar date written as 2026-11-19 (2026-02-30 is not one).
 function isRealDate(text) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
-  const [y, m, d] = text.split('-').map(Number);
+  const parts = text.split('-'); // ["2026", "11", "29"]
+  const y = Number(parts[0]);
+  const m = Number(parts[1]);
+  const d = Number(parts[2]);
   const date = new Date(y, m - 1, d);
   return date.getFullYear() === y && date.getMonth() === m - 1 && date.getDate() === d;
 }
@@ -142,7 +179,10 @@ function isRealDate(text) {
 // not set (0 or empty), so the purchaser types the date.
 function defaultDeliveryDate(leadTimeDays, today = todayString()) {
   if (!leadTimeDays) return null;
-  const [y, m, d] = today.split('-').map(Number);
+  const parts = today.split('-');
+  const y = Number(parts[0]);
+  const m = Number(parts[1]);
+  const d = Number(parts[2]);
   return todayString(new Date(y, m - 1, d + Number(leadTimeDays)));
 }
 
@@ -153,12 +193,18 @@ function validatePoInput(body, today = todayString()) {
 
   let discountPercent = 0;
   const raw = input.discountPercent;
-  if (raw !== undefined && raw !== null && String(raw).trim() !== '') discountPercent = typeof raw === 'number' ? raw : Number(String(raw).trim());
+  if (raw !== undefined && raw !== null && String(raw).trim() !== '') {
+    if (typeof raw === 'number') discountPercent = raw;
+    else discountPercent = Number(String(raw).trim());
+  }
   if (!Number.isFinite(discountPercent) || discountPercent < 0 || discountPercent > 100 || Math.round(discountPercent * 100) / 100 !== discountPercent) {
     throw new HttpError(400, 'Enter the discount as a percent from 0 to 100, with at most 2 decimals.');
   }
 
-  const expected = String(input.expectedDeliveryDate == null ? '' : input.expectedDeliveryDate).trim();
+  let expected = '';
+  if (input.expectedDeliveryDate !== null && input.expectedDeliveryDate !== undefined) {
+    expected = String(input.expectedDeliveryDate).trim();
+  }
   if (expected && (!isRealDate(expected) || expected < today)) {
     throw new HttpError(400, 'Enter the expected delivery date as a real date, today or later.');
   }
@@ -180,7 +226,10 @@ function poDiscount(subtotalCentavos, discountPercent) {
 // Subtotal, discount and total of a PO from its line totals. The PO has no other discount and no
 // shipping yet (both stay 0), so total = subtotal - discount.
 function poTotals(lineTotals, discountPercent) {
-  const subtotalCentavos = lineTotals.reduce((sum, t) => sum + t, 0);
+  let subtotalCentavos = 0;
+  for (const amount of lineTotals) {
+    subtotalCentavos = subtotalCentavos + amount;
+  }
   const discountCentavos = poDiscount(subtotalCentavos, discountPercent);
   return { subtotalCentavos, discountCentavos, totalCentavos: subtotalCentavos - discountCentavos };
 }

@@ -7,18 +7,21 @@ const MAX_BUDGET_CENTAVOS = 100000000000; // PHP 1,000,000,000
 
 // Checks the project form. creating: the code is part of the form; after that it never changes.
 // A budget of 0 means none was set, so no purchase is flagged as over budget.
-function validateProjectInput(body, { creating }) {
+function validateProjectInput(body, options) {
+  const creating = options.creating; // true when adding a new project
   const input = body || {};
   const project = {};
 
   if (creating) {
-    project.code = String(input.code == null ? '' : input.code).trim().toUpperCase();
+    project.code = '';
+    if (input.code !== null && input.code !== undefined) project.code = String(input.code).trim().toUpperCase();
     if (!/^[A-Z0-9][A-Z0-9-]{1,29}$/.test(project.code)) {
       throw new HttpError(400, 'Project code: 2 to 30 characters, letters, digits and dashes only, like ADC-RECEPTION.');
     }
   }
 
-  project.name = String(input.name == null ? '' : input.name).trim();
+  project.name = '';
+  if (input.name !== null && input.name !== undefined) project.name = String(input.name).trim();
   if (!project.name || project.name.length > 200) throw new HttpError(400, 'Enter the project name, up to 200 characters.');
 
   const budget = input.materialBudgetCentavos;

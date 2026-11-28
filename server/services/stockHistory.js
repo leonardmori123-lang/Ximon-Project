@@ -11,7 +11,10 @@ const { HttpError } = require('./errors');
 
 const MAX_ROWS = 500; // the newest rows are shown; the running totals still count every row
 
-const round2 = (n) => Math.round(n * 100) / 100;
+// Rounds to 2 decimals.
+function round2(n) {
+  return Math.round(n * 100) / 100;
+}
 
 function getItemHistory(itemId) {
   const item = db.get(
@@ -34,17 +37,22 @@ function getItemHistory(itemId) {
   );
 
   let running = 0;
-  const rows = log.map((row) => {
+  const rows = [];
+  for (const row of log) {
     running = round2(running + row.Quantity);
-    return { ...row, OnHandAfter: running };
-  });
+    const copy = Object.assign({}, row); // a copy of the row
+    copy.OnHandAfter = running;
+    rows.push(copy);
+  }
+  const truncated = rows.length > MAX_ROWS;
+  rows.reverse(); // newest first
 
   return {
     item,
     logTotal: running,
     matches: Math.abs(running - item.OnHand) < 0.005,
-    truncated: rows.length > MAX_ROWS,
-    rows: rows.reverse().slice(0, MAX_ROWS),
+    truncated,
+    rows: rows.slice(0, MAX_ROWS),
   };
 }
 

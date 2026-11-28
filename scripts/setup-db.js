@@ -15,12 +15,18 @@ const SEED_USERS = [
   { username: 'verifier1', fullName: 'Test Delivery Verifier', role: 'verifier' },
 ];
 
-function setup({ quiet = false } = {}) {
-  const say = (text) => { if (!quiet) console.log(text); };
+function setup(options) {
+  // quiet: true means "do not print messages" (the tests use this)
+  const quiet = Boolean(options && options.quiet);
+  function say(text) {
+    if (!quiet) console.log(text);
+  }
   const seedPassword = process.env.SEED_PASSWORD || 'ximon123';
 
   const dir = path.join(__dirname, '..', 'db');
-  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.sql')).sort()) {
+  const files = fs.readdirSync(dir).sort(); // run them in name order
+  for (const file of files) {
+    if (!file.endsWith('.sql')) continue;
     db.exec(fs.readFileSync(path.join(dir, file), 'utf8'));
     say(`Ran ${file}`);
   }
@@ -33,7 +39,9 @@ function setup({ quiet = false } = {}) {
       { fullName: user.fullName, username: user.username, hash, role: user.role }
     );
   }
-  say(`Test users ready: ${SEED_USERS.map((u) => u.username).join(', ')}`);
+  const usernames = [];
+  for (const user of SEED_USERS) usernames.push(user.username);
+  say(`Test users ready: ${usernames.join(', ')}`);
 
   // Items that already have stock but no stock transactions get one "opening" row,
   // so the stock log always adds up to the Item list.

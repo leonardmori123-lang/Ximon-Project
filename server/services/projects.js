@@ -13,21 +13,27 @@ function listProjects() {
     `SELECT ProjectId, Code, Name, Status, MaterialBudgetCentavos
      FROM Project ORDER BY CASE Status WHEN 'active' THEN 0 ELSE 1 END, Code`
   );
-  return projects.map((p) => {
-    const promised = committedCentavos(p.ProjectId);
-    const check = budgetCheck(p.MaterialBudgetCentavos, promised, null);
-    return { ...p, PromisedCentavos: promised, LeftCentavos: check.budgetSet ? check.remainingCentavos : null };
-  });
+  const list = [];
+  for (const row of projects) {
+    const promised = committedCentavos(row.ProjectId);
+    const check = budgetCheck(row.MaterialBudgetCentavos, promised, null);
+    const project = Object.assign({}, row); // a copy of the row
+    project.PromisedCentavos = promised;
+    project.LeftCentavos = null;
+    if (check.budgetSet) project.LeftCentavos = check.remainingCentavos;
+    list.push(project);
+  }
+  return list;
 }
 
 function createProject(body) {
   const project = validateProjectInput(body, { creating: true });
   try {
-    const { lastId } = db.run(
+    const saved = db.run(
       `INSERT INTO Project (Code, Name, MaterialBudgetCentavos, Status) VALUES (@code, @name, @budget, @status)`,
       { code: project.code, name: project.name, budget: project.materialBudgetCentavos, status: project.status }
     );
-    return { id: lastId };
+    return { id: saved.lastId };
   } catch (err) {
     if (db.isUniqueError(err)) throw new HttpError(409, 'That project code is already used.');
     throw err;
@@ -37,11 +43,11 @@ function createProject(body) {
 // The code never changes: documents already refer to it.
 function updateProject(id, body) {
   const project = validateProjectInput(body, { creating: false });
-  const { changes } = db.run(
+  const result = db.run(
     `UPDATE Project SET Name = @name, MaterialBudgetCentavos = @budget, Status = @status WHERE ProjectId = @id`,
     { id, name: project.name, budget: project.materialBudgetCentavos, status: project.status }
   );
-  if (changes === 0) throw new HttpError(404, 'Project not found.');
+  if (result.changes === 0) throw new HttpError(404, 'Project not found.');
   return { id };
 }
 

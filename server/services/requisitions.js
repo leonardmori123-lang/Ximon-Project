@@ -21,9 +21,21 @@ const HEADER_SQL = `
   JOIN AppUser u ON u.UserId = r.RequestedBy
   LEFT JOIN AppUser d ON d.UserId = r.DecidedBy`;
 
-const addHistory = (id, from, to, userId, reason) => addDocHistory('RF', id, from, to, userId, reason);
-const rfLink = (id) => `/requisition.html?id=${id}`;
-const nameOf = (userId) => db.get('SELECT FullName FROM AppUser WHERE UserId = @userId', { userId }).FullName;
+// Saves one line in the History of a requisition.
+function addHistory(id, from, to, userId, reason) {
+  addDocHistory('RF', id, from, to, userId, reason);
+}
+
+// The page link used in notifications.
+function rfLink(id) {
+  return `/requisition.html?id=${id}`;
+}
+
+// The full name of a user.
+function nameOf(userId) {
+  const user = db.get('SELECT FullName FROM AppUser WHERE UserId = @userId', { userId });
+  return user.FullName;
+}
 
 function assertCanView(user, rf) {
   if (user.role === 'owner') return;
@@ -40,14 +52,18 @@ function listRequisitions(user, status) {
   const params = {};
   if (status) { where.push('r.Status = @status'); params.status = status; }
   if (user.role === 'foreman') { where.push('r.RequestedBy = @userId'); params.userId = user.id; }
-  return db.all(`${HEADER_SQL} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY r.RequisitionId DESC`, params);
+  let whereSql = '';
+  if (where.length > 0) {
+    whereSql = 'WHERE ' + where.join(' AND ');
+  }
+  return db.all(`${HEADER_SQL} ${whereSql} ORDER BY r.RequisitionId DESC`, params);
 }
 
 function getRequisition(user, id) {
   const rf = db.get(`${HEADER_SQL} WHERE r.RequisitionId = @id`, { id });
   if (!rf) throw new HttpError(404, 'Requisition not found.');
   assertCanView(user, rf);
-  const result = { ...rf };
+  const result = Object.assign({}, rf); // a copy of the row, so we can add more to it
   result.lines = db.all(
     `SELECT l.LineId, l.ItemId, i.Code, i.Description, i.Unit, l.Quantity, l.QtyReserved, l.QtyShort, l.QtyIssued
      FROM RequisitionLine l JOIN Item i ON i.ItemId = l.ItemId
@@ -102,11 +118,12 @@ function createRequisition(user, body) {
   return db.transaction(() => {
     checkProjectAndItems(input);
     const rfNumber = nextNumber('RF');
-    const { lastId: id } = db.run(
+    const saved = db.run(
       `INSERT INTO Requisition (RfNumber, ProjectId, RequestedBy, DateNeeded, Urgency, Purpose)
        VALUES (@rfNumber, @projectId, @userId, @dateNeeded, @urgency, @purpose)`,
       { rfNumber, projectId: input.projectId, userId: user.id, dateNeeded: input.dateNeeded, urgency: input.urgency, purpose: input.purpose }
     );
+    const id = saved.lastId;
     insertLines(id, input.lines);
     addHistory(id, null, 'pending', user.id, null);
     // Flowchart: "Owner gets notification"
@@ -125,13 +142,13 @@ function explainNoChange(id, user, needStatus, mustBeOwner) {
 
 function approveRequisition(user, id) {
   return db.transaction(() => {
-    const { changes } = db.run(
+    const result = db.run(
       `UPDATE Requisition
        SET Status = 'approved', DecidedBy = @userId, DecidedAt = datetime('now','localtime'), UpdatedAt = datetime('now','localtime')
        WHERE RequisitionId = @id AND Status = 'pending'`,
       { id, userId: user.id }
     );
-    if (changes === 0) throw explainNoChange(id, user, 'pending', false);
+    if (result.changes === 0) throw explainNoChange(id, user, 'pending', false);
     addHistory(id, 'pending', 'approved', user.id, null);
 
     // Inventory check and reservation, in this same transaction.
@@ -147,7 +164,8 @@ function approveRequisition(user, id) {
     // Tell the requestor, and the warehouse when something was reserved.
     let stockMessage = 'All items are reserved.';
     if (shortages.length > 0) {
-      const itemWords = shortages.length === 1 ? '1 item is' : `${shortages.length} items are`;
+      let itemWords = `${shortages.length} items are`;
+      if (shortages.length === 1) itemWords = '1 item is';
       stockMessage = `${itemWords} short of stock.`;
     }
     notifyUser(header.RequestedBy, `${header.RfNumber} was approved. ${stockMessage}`, rfLink(id));
@@ -162,14 +180,14 @@ function returnRequisition(user, id, reasonText) {
   const reason = String(reasonText || '').trim();
   if (!reason || reason.length > 300) throw new HttpError(400, 'Write the reason for returning it, up to 300 characters.');
   return db.transaction(() => {
-    const { changes } = db.run(
+    const result = db.run(
       `UPDATE Requisition
        SET Status = 'returned', ReturnReason = @reason, DecidedBy = @userId,
            DecidedAt = datetime('now','localtime'), UpdatedAt = datetime('now','localtime')
        WHERE RequisitionId = @id AND Status = 'pending'`,
       { id, userId: user.id, reason }
     );
-    if (changes === 0) throw explainNoChange(id, user, 'pending', false);
+    if (result.changes === 0) throw explainNoChange(id, user, 'pending', false);
     addHistory(id, 'pending', 'returned', user.id, reason);
     const header = db.get('SELECT RfNumber, RequestedBy FROM Requisition WHERE RequisitionId = @id', { id });
     notifyUser(header.RequestedBy, `${header.RfNumber} was returned: ${reason}`, rfLink(id));
@@ -183,13 +201,20 @@ function cancelRequisition(user, id, reasonText) {
   const given = String(reasonText || '').trim().slice(0, 300);
   return db.transaction(() => {
     const before = db.get('SELECT RfNumber, Status FROM Requisition WHERE RequisitionId = @id', { id });
-    const { changes } = db.run(
+    const result = db.run(
       `UPDATE Requisition SET Status = 'cancelled', UpdatedAt = datetime('now','localtime')
        WHERE RequisitionId = @id AND RequestedBy = @userId AND Status IN ('pending', 'returned')`,
       { id, userId: user.id }
     );
-    if (changes === 0) throw explainNoChange(id, user, 'pending or returned', true);
-    addHistory(id, before.Status, 'cancelled', user.id, given || (before.Status === 'pending' ? 'Cancelled by the requestor' : 'Not revised'));
+    if (result.changes === 0) throw explainNoChange(id, user, 'pending or returned', true);
+
+    // Use the typed reason. If there is none, write a default one.
+    let reason = given;
+    if (!reason) {
+      reason = 'Not revised';
+      if (before.Status === 'pending') reason = 'Cancelled by the requestor';
+    }
+    addHistory(id, before.Status, 'cancelled', user.id, reason);
     // The owner was told it needed approval, so tell the owner it no longer does.
     if (before.Status === 'pending') {
       notifyRole('owner', `${before.RfNumber} was cancelled by ${nameOf(user.id)} before you decided on it.`, rfLink(id));
@@ -217,12 +242,12 @@ function cancelApprovedRequisition(user, id, reasonText) {
       throw new HttpError(409, `${released.SlipNumber} was already released to the requestor, so ${rf.RfNumber} cannot be cancelled now.`);
     }
 
-    const { changes } = db.run(
+    const result = db.run(
       `UPDATE Requisition SET Status = 'cancelled', UpdatedAt = datetime('now','localtime')
        WHERE RequisitionId = @id AND Status = 'approved'`,
       { id }
     );
-    if (changes === 0) throw explainNoChange(id, user, 'approved', false);
+    if (result.changes === 0) throw explainNoChange(id, user, 'approved', false);
     addHistory(id, 'approved', 'cancelled', user.id, reason);
 
     // A slip that was only prepared goes with it.
@@ -245,11 +270,19 @@ function cancelApprovedRequisition(user, id, reasonText) {
 
     notifyUser(rf.RequestedBy, `${rf.RfNumber} was cancelled by the owner: ${reason}`, rfLink(id));
     if (reservedLines.length || slips.length) {
-      notifyRole('custodian', `${rf.RfNumber} was cancelled. Its reserved items are free again${slips.length ? `, and ${slips.map((x) => x.SlipNumber).join(', ')} was cancelled` : ''}.`, '/slips.html');
+      let message = `${rf.RfNumber} was cancelled. Its reserved items are free again`;
+      if (slips.length > 0) {
+        const slipNumbers = [];
+        for (const slip of slips) slipNumbers.push(slip.SlipNumber);
+        message += `, and ${slipNumbers.join(', ')} was cancelled`;
+      }
+      notifyRole('custodian', `${message}.`, '/slips.html');
     }
     const prs = db.all('SELECT PrNumber FROM PurchaseRequisition WHERE RequisitionId = @id ORDER BY PurchaseRequisitionId', { id });
     if (prs.length) {
-      notifyRole('purchaser', `${rf.RfNumber} was cancelled. ${prs.map((x) => x.PrNumber).join(', ')} was made for it and has not been changed.`, '/prs.html');
+      const prNumbers = [];
+      for (const pr of prs) prNumbers.push(pr.PrNumber);
+      notifyRole('purchaser', `${rf.RfNumber} was cancelled. ${prNumbers.join(', ')} was made for it and has not been changed.`, '/prs.html');
     }
     return { id, status: 'cancelled', releasedLines: reservedLines.length };
   });

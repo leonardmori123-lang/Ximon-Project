@@ -53,7 +53,7 @@ function createSupplier(body) {
   const s = validateSupplierInput(body, { creating: true });
   assertNameFree(s.name);
   try {
-    const { lastId } = db.run(
+    const saved = db.run(
       `INSERT INTO Supplier (Name, ContactPerson, Phone, Email, Address, PaymentTerms, LeadTimeDays)
        VALUES (@name, @contactPerson, @phone, @email, @address, @paymentTerms, @leadTimeDays)`,
       {
@@ -61,7 +61,7 @@ function createSupplier(body) {
         address: s.address, paymentTerms: s.paymentTerms, leadTimeDays: s.leadTimeDays,
       }
     );
-    return { id: lastId };
+    return { id: saved.lastId };
   } catch (err) {
     if (db.isUniqueError(err)) throw new HttpError(409, 'A supplier with that name already exists.');
     throw err;
@@ -77,7 +77,10 @@ function updateSupplier(id, body) {
       `UPDATE Supplier SET Name = @name, ContactPerson = @contactPerson, Phone = @phone, Email = @email,
          Address = @address, PaymentTerms = @paymentTerms, LeadTimeDays = @leadTimeDays, IsActive = @isActive
        WHERE SupplierId = @id`,
-      { ...s, id }
+      {
+        id, name: s.name, contactPerson: s.contactPerson, phone: s.phone, email: s.email,
+        address: s.address, paymentTerms: s.paymentTerms, leadTimeDays: s.leadTimeDays, isActive: s.isActive,
+      }
     );
     return { id };
   } catch (err) {
@@ -101,7 +104,10 @@ function saveSupplierPrice(supplierId, itemId, unitPriceCentavos) {
 
 // ---------- Purchase requisitions ----------
 
-const prLink = (id) => `/pr.html?id=${id}`;
+// The page link used in notifications.
+function prLink(id) {
+  return `/pr.html?id=${id}`;
+}
 
 // A PR the owner still has to decide on. Only these get a live budget check.
 const OPEN_FOR_DECISION = ['pending', 'on_hold'];
@@ -118,7 +124,13 @@ function committedCentavos(projectId) {
        AND NOT EXISTS (SELECT 1 FROM PurchaseOrder po WHERE po.PurchaseRequisitionId = pr.PurchaseRequisitionId)`,
     { projectId }
   );
-  return pos + waiting.reduce((sum, l) => sum + (l.UnitPriceCentavos == null ? 0 : lineTotal(l.ShortQty, l.UnitPriceCentavos)), 0);
+  let total = pos;
+  for (const line of waiting) {
+    if (line.UnitPriceCentavos !== null) {
+      total = total + lineTotal(line.ShortQty, line.UnitPriceCentavos);
+    }
+  }
+  return total;
 }
 
 // The budget check for a PR of this project, with its total as the PR stands now.
@@ -130,6 +142,9 @@ function projectBudgetCheck(projectId, prTotalCentavos) {
 // The RF number comes from a join, so the purchaser never needs the RF routes (those are closed to the purchaser).
 function listPrs(status) {
   if (status && !PR_STATUSES.includes(status)) throw new HttpError(400, 'Unknown status.');
+  let where = '';
+  const params = {};
+  if (status) { where = 'WHERE pr.Status = @status'; params.status = status; }
   const rows = db.all(
     `SELECT pr.PurchaseRequisitionId, pr.PrNumber, pr.Status, pr.OverBudget, r.RfNumber, r.Status AS RfStatus, pr.ProjectId,
             p.Code AS ProjectCode, p.Name AS ProjectName, substr(pr.CreatedAt, 1, 16) AS CreatedAt,
@@ -142,17 +157,22 @@ function listPrs(status) {
      LEFT JOIN Requisition r ON r.RequisitionId = pr.RequisitionId
      LEFT JOIN PRLine l ON l.PurchaseRequisitionId = pr.PurchaseRequisitionId
      LEFT JOIN Supplier s ON s.SupplierId = l.SupplierId
-     ${status ? 'WHERE pr.Status = @status' : ''}
+     ${where}
      GROUP BY pr.PurchaseRequisitionId ORDER BY pr.PurchaseRequisitionId DESC`,
-    status ? { status } : {}
+    params
   );
   // OverBudget: live for a PR still waiting for the owner, as saved for one he already decided.
-  return rows.map((row) => ({
-    ...row,
-    OverBudget: OPEN_FOR_DECISION.includes(row.Status) && row.TotalCentavos != null
-      ? projectBudgetCheck(row.ProjectId, row.TotalCentavos).overBudget
-      : row.OverBudget === 1,
-  }));
+  const list = [];
+  for (const row of rows) {
+    const pr = Object.assign({}, row); // a copy of the row
+    if (OPEN_FOR_DECISION.includes(row.Status) && row.TotalCentavos !== null) {
+      pr.OverBudget = projectBudgetCheck(row.ProjectId, row.TotalCentavos).overBudget;
+    } else {
+      pr.OverBudget = row.OverBudget === 1;
+    }
+    list.push(pr);
+  }
+  return list;
 }
 
 function getPr(user, id) {
@@ -180,20 +200,28 @@ function getPr(user, id) {
     { id }
   );
   for (const line of lines) {
-    line.LineTotalCentavos = line.UnitPriceCentavos == null ? null : lineTotal(line.ShortQty, line.UnitPriceCentavos);
+    line.LineTotalCentavos = null;
+    if (line.UnitPriceCentavos !== null) line.LineTotalCentavos = lineTotal(line.ShortQty, line.UnitPriceCentavos);
   }
 
   // One supplier for the whole PR: the save below sets the same supplier on every line.
-  const supplierLine = lines.find((l) => l.SupplierId != null);
+  let supplierLine = null; // the first line that has a supplier
+  for (const line of lines) {
+    if (line.SupplierId !== null) {
+      supplierLine = line;
+      break;
+    }
+  }
   const total = prTotal(lines); // null while any line has no price
 
   // The budget check, while the owner still has to decide and every line is priced.
-  const budget = OPEN_FOR_DECISION.includes(pr.Status) && total !== null ? projectBudgetCheck(pr.ProjectId, total) : null;
+  let budget = null;
+  if (OPEN_FOR_DECISION.includes(pr.Status) && total !== null) budget = projectBudgetCheck(pr.ProjectId, total);
 
   // The PO made from this PR, if any. Both roles may see the link to it.
   const po = db.get('SELECT PurchaseOrderId, PoNumber, Status FROM PurchaseOrder WHERE PurchaseRequisitionId = @id', { id });
   // The purchaser can make the PO when the PR is approved, fully priced and has none yet.
-  const canMakePo = user.role === 'purchaser' && pr.Status === 'approved' && !po && total !== null && !!supplierLine;
+  const canMakePo = user.role === 'purchaser' && pr.Status === 'approved' && !po && total !== null && supplierLine !== null;
   let poDefaults = null;
   if (canMakePo) {
     // What the PO form starts with. The same fallbacks createPo uses for a box left empty.
@@ -206,21 +234,27 @@ function getPr(user, id) {
     };
   }
 
-  return {
-    ...pr,
-    SupplierId: supplierLine ? supplierLine.SupplierId : null,
-    SupplierName: supplierLine ? supplierLine.SupplierName : null,
-    TotalCentavos: total,
-    budget,
-    lines,
-    history: getDocHistory('PR', id),
-    po: po ? { ...po } : null,
-    canMakePo,
-    poDefaults,
-    canPrice: user.role === 'purchaser' && PRICEABLE_STATUSES.includes(pr.Status),
-    // The buttons the owner may press now: some of 'approve', 'hold', 'cancel'. Nobody else gets any.
-    decisions: user.role === 'owner' ? ownerDecisions(pr.Status, total !== null) : [],
-  };
+  // Start with a copy of the PR row, then add everything the page needs.
+  const result = Object.assign({}, pr);
+  result.SupplierId = null;
+  result.SupplierName = null;
+  if (supplierLine) {
+    result.SupplierId = supplierLine.SupplierId;
+    result.SupplierName = supplierLine.SupplierName;
+  }
+  result.TotalCentavos = total;
+  result.budget = budget;
+  result.lines = lines;
+  result.history = getDocHistory('PR', id);
+  result.po = null;
+  if (po) result.po = Object.assign({}, po);
+  result.canMakePo = canMakePo;
+  result.poDefaults = poDefaults;
+  result.canPrice = user.role === 'purchaser' && PRICEABLE_STATUSES.includes(pr.Status);
+  // The buttons the owner may press now: some of 'approve', 'hold', 'cancel'. Nobody else gets any.
+  result.decisions = [];
+  if (user.role === 'owner') result.decisions = ownerDecisions(pr.Status, total !== null);
+  return result;
 }
 
 // The purchaser picks one supplier for the whole PR and a unit price for each line.
@@ -240,7 +274,10 @@ function savePrices(user, id, body) {
     if (!db.get('SELECT 1 AS ok FROM Supplier WHERE SupplierId = @supplierId AND IsActive = 1', { supplierId })) {
       throw new HttpError(400, 'That supplier is not available.');
     }
-    const prLineIds = db.all('SELECT PrLineId FROM PRLine WHERE PurchaseRequisitionId = @id', { id }).map((l) => l.PrLineId);
+    const prLineIds = [];
+    for (const row of db.all('SELECT PrLineId FROM PRLine WHERE PurchaseRequisitionId = @id', { id })) {
+      prLineIds.push(row.PrLineId);
+    }
     const prices = validatePriceLines(input.lines, prLineIds);
 
     for (const line of prices) {
@@ -254,13 +291,13 @@ function savePrices(user, id, body) {
     // Resubmitting a held PR clears the hold, so the owner sees a clean pending PR.
     const wasHeld = pr.Status === 'on_hold';
     if (wasHeld) {
-      const { changes } = db.run(
+      const result = db.run(
         `UPDATE PurchaseRequisition
          SET Status = 'pending', Reason = NULL, DecidedBy = NULL, DecidedAt = NULL, UpdatedAt = datetime('now','localtime')
          WHERE PurchaseRequisitionId = @id AND Status = 'on_hold'`,
         { id }
       );
-      if (changes === 0) throw new HttpError(409, 'This purchase requisition changed. Open it again.');
+      if (result.changes === 0) throw new HttpError(409, 'This purchase requisition changed. Open it again.');
       addDocHistory('PR', id, 'on_hold', 'pending', user.id, 'Revised and resubmitted');
     } else {
       db.run(`UPDATE PurchaseRequisition SET UpdatedAt = datetime('now','localtime') WHERE PurchaseRequisitionId = @id`, { id });
@@ -268,9 +305,10 @@ function savePrices(user, id, body) {
 
     const saved = db.all('SELECT ShortQty, UnitPriceCentavos FROM PRLine WHERE PurchaseRequisitionId = @id', { id });
     const overBudget = projectBudgetCheck(pr.ProjectId, prTotal(saved)).overBudget;
-    notifyRole('owner', (wasHeld
-      ? `${pr.PrNumber} was revised and needs your decision again.`
-      : `${pr.PrNumber} has a supplier and prices and needs your approval.`) + (overBudget ? ' It is over the project budget.' : ''), prLink(id));
+    let message = `${pr.PrNumber} has a supplier and prices and needs your approval.`;
+    if (wasHeld) message = `${pr.PrNumber} was revised and needs your decision again.`;
+    if (overBudget) message = message + ' It is over the project budget.';
+    notifyRole('owner', message, prLink(id));
     return { id, status: 'pending' };
   });
 }
@@ -283,9 +321,12 @@ function savePrices(user, id, body) {
 // The foreman who asked for the RF is told the result, without the reason and without any money.
 function decidePr(user, id, action, body) {
   const rule = DECISIONS[action];
-  const reason = rule.needsReason ? checkReason((body || {}).reason, action) : null;
+  const input = body || {};
+  let reason = null;
+  if (rule.needsReason) reason = checkReason(input.reason, action);
   // The owner's note belongs to an approval. It is required when the PR is over the project budget.
-  const note = action === 'approve' ? checkOwnerNote((body || {}).note) : null;
+  let note = null;
+  if (action === 'approve') note = checkOwnerNote(input.note);
 
   return db.transaction(() => {
     const pr = db.get(
@@ -316,18 +357,27 @@ function decidePr(user, id, action, body) {
       }
     }
 
-    const { changes } = db.run(
+    const result = db.run(
       `UPDATE PurchaseRequisition
        SET Status = @to, Reason = @reason, OverBudget = @overBudget, OwnerNote = @note, DecidedBy = @userId,
            DecidedAt = datetime('now','localtime'), UpdatedAt = datetime('now','localtime')
        WHERE PurchaseRequisitionId = @id AND Status = @from`,
-      { to: rule.to, reason, overBudget: overBudget ? 1 : 0, note, userId: user.id, id, from: pr.Status }
+      // db.js saves true as 1 and false as 0
+      { to: rule.to, reason, overBudget, note, userId: user.id, id, from: pr.Status }
     );
-    if (changes === 0) throw new HttpError(409, 'This purchase requisition changed. Open it again.');
+    if (result.changes === 0) throw new HttpError(409, 'This purchase requisition changed. Open it again.');
     addDocHistory('PR', id, pr.Status, rule.to, user.id, reason || note);
 
     // The purchasers hear the reason. The requestor hears only the outcome, on the RF page (the foreman cannot open the PR page).
-    const outcome = { approve: overBudget ? 'was approved over the project budget.' : 'was approved.', hold: `was put on hold: ${reason}`, cancel: `was cancelled: ${reason}` }[action];
+    let outcome;
+    if (action === 'approve') {
+      outcome = 'was approved.';
+      if (overBudget) outcome = 'was approved over the project budget.';
+    } else if (action === 'hold') {
+      outcome = `was put on hold: ${reason}`;
+    } else {
+      outcome = `was cancelled: ${reason}`;
+    }
     notifyRole('purchaser', `${pr.PrNumber} ${outcome}`, prLink(id));
     if (pr.RequestedBy) {
       notifyUser(pr.RequestedBy, `${pr.PrNumber} for ${pr.RfNumber} was ${rule.done}.`, `/requisition.html?id=${pr.RequisitionId}`);
@@ -365,17 +415,24 @@ function createPo(user, prId, body) {
        FROM PRLine WHERE PurchaseRequisitionId = @prId ORDER BY PrLineId`,
       { prId }
     );
-    const supplierIds = new Set(lines.map((l) => l.SupplierId));
-    if (lines.length === 0 || lines.some((l) => l.UnitPriceCentavos == null) || supplierIds.size !== 1) {
+    // Every line needs a price, and the same supplier as the first line.
+    let ready = lines.length > 0;
+    for (const line of lines) {
+      if (line.UnitPriceCentavos === null || line.SupplierId !== lines[0].SupplierId) ready = false;
+    }
+    if (!ready) {
       throw new HttpError(409, 'Every line needs the same supplier and a price before a purchase order can be made.');
     }
     const supplier = db.get('SELECT SupplierId, PaymentTerms, LeadTimeDays FROM Supplier WHERE SupplierId = @id', { id: lines[0].SupplierId });
 
-    const lineTotals = lines.map((l) => lineTotal(l.ShortQty, l.UnitPriceCentavos));
-    const { subtotalCentavos, discountCentavos, totalCentavos } = poTotals(lineTotals, input.discountPercent);
+    const lineTotals = [];
+    for (const line of lines) {
+      lineTotals.push(lineTotal(line.ShortQty, line.UnitPriceCentavos));
+    }
+    const totals = poTotals(lineTotals, input.discountPercent);
 
     const poNumber = nextNumber('PO');
-    const { lastId: poId } = db.run(
+    const saved = db.run(
       `INSERT INTO PurchaseOrder (PoNumber, PurchaseRequisitionId, SupplierId, ProjectId, PaymentTerms, ExpectedDeliveryDate,
                                   DeliveryPoint, DiscountPercent, SubtotalCentavos, DiscountCentavos, TotalCentavos, CreatedBy)
        VALUES (@poNumber, @prId, @supplierId, @projectId, @paymentTerms, @expectedDate,
@@ -386,32 +443,52 @@ function createPo(user, prId, body) {
         expectedDate: input.expectedDeliveryDate || defaultDeliveryDate(supplier.LeadTimeDays),
         deliveryPoint: input.deliveryPoint || `${pr.ProjectCode}, ${pr.ProjectName}`,
         discountPercent: input.discountPercent,
-        subtotal: subtotalCentavos, discount: discountCentavos, total: totalCentavos, userId: user.id,
+        subtotal: totals.subtotalCentavos, discount: totals.discountCentavos, total: totals.totalCentavos, userId: user.id,
       }
     );
-    lines.forEach((line, i) => {
+    const poId = saved.lastId;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
       db.run(
         `INSERT INTO POLine (PurchaseOrderId, PrLineId, ItemId, Quantity, UnitPriceCentavos, LineTotalCentavos)
          VALUES (@poId, @prLineId, @itemId, @quantity, @price, @lineTotal)`,
         { poId, prLineId: line.PrLineId, itemId: line.ItemId, quantity: line.ShortQty, price: line.UnitPriceCentavos, lineTotal: lineTotals[i] }
       );
-    });
+    }
     addDocHistory('PO', poId, null, 'open', user.id, null);
-    return { id: poId, poNumber, status: 'open', subtotalCentavos, discountCentavos, totalCentavos };
+    return {
+      id: poId,
+      poNumber,
+      status: 'open',
+      subtotalCentavos: totals.subtotalCentavos,
+      discountCentavos: totals.discountCentavos,
+      totalCentavos: totals.totalCentavos,
+    };
   });
 }
 
 // The delivery verifier checks a delivery against a PO: supplier, items, quantities, dates. No prices, discounts
 // or totals are sent to this role, the same way the foreman never gets money.
-const isMoneyField = (name) => /Centavos$/.test(name) || name === 'DiscountPercent';
+function isMoneyField(name) {
+  return name.endsWith('Centavos') || name === 'DiscountPercent';
+}
+
+// A copy of the row that leaves out every money field.
 function withoutMoney(row) {
-  return Object.fromEntries(Object.entries(row).filter(([name]) => !isMoneyField(name)));
+  const copy = {};
+  for (const name of Object.keys(row)) {
+    if (!isMoneyField(name)) copy[name] = row[name];
+  }
+  return copy;
 }
 
 // All purchase orders, newest first. status is optional: open, partly_delivered or closed.
 // The user decides whether money is included (the verifier does not get it).
 function listPos(user, status) {
   if (status && !PO_STATUSES.includes(status)) throw new HttpError(400, 'Unknown status.');
+  let where = '';
+  const params = {};
+  if (status) { where = 'WHERE po.Status = @status'; params.status = status; }
   const rows = db.all(
     `SELECT po.PurchaseOrderId, po.PoNumber, po.Status, s.Name AS SupplierName, p.Code AS ProjectCode,
             po.PurchaseRequisitionId, pr.PrNumber, po.ExpectedDeliveryDate, po.TotalCentavos, substr(po.CreatedAt, 1, 16) AS CreatedAt
@@ -419,11 +496,12 @@ function listPos(user, status) {
      JOIN Supplier s ON s.SupplierId = po.SupplierId
      JOIN Project p ON p.ProjectId = po.ProjectId
      LEFT JOIN PurchaseRequisition pr ON pr.PurchaseRequisitionId = po.PurchaseRequisitionId
-     ${status ? 'WHERE po.Status = @status' : ''}
+     ${where}
      ORDER BY po.PurchaseOrderId DESC`,
-    status ? { status } : {}
+    params
   );
-  return user.role === 'verifier' ? rows.map(withoutMoney) : rows;
+  if (user.role === 'verifier') return rows.map(withoutMoney);
+  return rows;
 }
 
 // One purchase order with its supplier, lines, totals and history. The print page uses the same data.
@@ -454,9 +532,20 @@ function getPo(user, id) {
      WHERE l.PurchaseOrderId = @id ORDER BY l.PoLineId`,
     { id }
   );
-  const whole = { ...po, lines, history: getDocHistory('PO', id) };
-  if (user.role !== 'verifier') return whole;
-  return { ...withoutMoney(po), lines: lines.map(withoutMoney), history: whole.history };
+  const history = getDocHistory('PO', id);
+
+  // The verifier gets the same purchase order with all the money removed.
+  if (user.role === 'verifier') {
+    const safe = withoutMoney(po);
+    safe.lines = lines.map(withoutMoney);
+    safe.history = history;
+    return safe;
+  }
+
+  const result = Object.assign({}, po); // a copy of the row
+  result.lines = lines;
+  result.history = history;
+  return result;
 }
 
 module.exports = {

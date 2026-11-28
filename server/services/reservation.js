@@ -4,7 +4,7 @@
 // Runs inside the approval transaction, so approval and reservation succeed or fail together.
 const db = require('../db');
 const { planReservation } = require('./stockRules');
-const { watchLowStock } = require('./lowStock');
+const { isItemLow, alertIfNewlyLow } = require('./lowStock');
 
 // Returns the shortages: [{ itemId, shortQty }]. Empty when everything was reserved.
 function reserveForRequisition(requisitionId) {
@@ -18,12 +18,15 @@ function reserveForRequisition(requisitionId) {
   const shortages = [];
   for (const line of lines) {
     const stock = db.get('SELECT ROUND(OnHand - Reserved, 2) AS Available FROM Item WHERE ItemId = @itemId', { itemId: line.ItemId });
-    const { reserve, short } = planReservation(line.Quantity, stock.Available);
+    const plan = planReservation(line.Quantity, stock.Available);
+    const reserve = plan.reserve; // how many we can set aside
+    const short = plan.short;     // how many are missing
 
     if (reserve > 0) {
-      const checkLow = watchLowStock(line.ItemId);
+      const wasLow = isItemLow(line.ItemId); // remember this before reserving
       db.run('UPDATE Item SET Reserved = ROUND(Reserved + @reserve, 2) WHERE ItemId = @itemId', { reserve, itemId: line.ItemId });
-      checkLow(); // tells the owner and purchasers if this reservation brought Available down to the reorder point
+      // tells the owner and purchasers if this reservation brought Available down to the reorder point
+      alertIfNewlyLow(line.ItemId, wasLow);
     }
     db.run('UPDATE RequisitionLine SET QtyReserved = @reserve, QtyShort = @short WHERE LineId = @lineId',
       { reserve, short, lineId: line.LineId });

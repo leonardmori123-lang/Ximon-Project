@@ -6,16 +6,25 @@ const { isLowStock } = require('./stockRules');
 const ITEM_COLUMNS = `ItemId, Code, Description, Unit, Location, OnHand, Reserved,
   ROUND(OnHand - Reserved, 2) AS Available, ReorderPoint, LeadTimeDays, IsTool, IsActive`;
 
-function listItems({ includeInactive }) {
-  const rows = db.all(`SELECT ${ITEM_COLUMNS} FROM Item ${includeInactive ? '' : 'WHERE IsActive = 1'} ORDER BY Code`);
+function listItems(options) {
+  let where = 'WHERE IsActive = 1';
+  if (options.includeInactive) where = '';
+  const rows = db.all(`SELECT ${ITEM_COLUMNS} FROM Item ${where} ORDER BY Code`);
+
   // IsLow: at or below the reorder point (see isLowStock in stockRules.js)
-  return rows.map((row) => ({ ...row, IsLow: isLowStock(row) }));
+  const items = [];
+  for (const row of rows) {
+    const item = Object.assign({}, row); // a copy of the row
+    item.IsLow = isLowStock(row);
+    items.push(item);
+  }
+  return items;
 }
 
 function createItem(body) {
   const item = validateItemInput(body, { creating: true });
   try {
-    const { lastId } = db.run(
+    const saved = db.run(
       `INSERT INTO Item (Code, Description, Unit, Location, ReorderPoint, LeadTimeDays, IsTool)
        VALUES (@code, @description, @unit, @location, @reorderPoint, @leadTimeDays, @isTool)`,
       {
@@ -23,7 +32,7 @@ function createItem(body) {
         reorderPoint: item.reorderPoint, leadTimeDays: item.leadTimeDays, isTool: item.isTool,
       }
     );
-    return { id: lastId };
+    return { id: saved.lastId };
   } catch (err) {
     if (db.isUniqueError(err)) throw new HttpError(409, 'That item code is already used.');
     throw err;
@@ -32,7 +41,7 @@ function createItem(body) {
 
 function updateItem(id, body) {
   const item = validateItemInput(body, { creating: false });
-  const { changes } = db.run(
+  const result = db.run(
     `UPDATE Item SET Description = @description, Unit = @unit, Location = @location,
        ReorderPoint = @reorderPoint, LeadTimeDays = @leadTimeDays, IsTool = @isTool, IsActive = @isActive
      WHERE ItemId = @id`,
@@ -41,7 +50,7 @@ function updateItem(id, body) {
       reorderPoint: item.reorderPoint, leadTimeDays: item.leadTimeDays, isTool: item.isTool, isActive: item.isActive,
     }
   );
-  if (changes === 0) throw new HttpError(404, 'Item not found.');
+  if (result.changes === 0) throw new HttpError(404, 'Item not found.');
   return { id };
 }
 

@@ -34,24 +34,24 @@ function listFor(userId, limit = 50) {
 
 // People can only read their own notifications.
 function markRead(userId, id) {
-  const { changes } = db.run(
+  const result = db.run(
     `UPDATE Notification SET ReadAt = datetime('now','localtime')
      WHERE NotificationId = @id AND UserId = @userId AND ReadAt IS NULL`,
     { id, userId }
   );
   // Nothing changed: it was already read (fine), or it is not this person's notification (404).
-  if (changes === 0) {
+  if (result.changes === 0) {
     const mine = db.get('SELECT 1 AS ok FROM Notification WHERE NotificationId = @id AND UserId = @userId', { id, userId });
     if (!mine) throw new HttpError(404, 'Notification not found.');
   }
 }
 
 function markAllRead(userId) {
-  const { changes } = db.run(
+  const result = db.run(
     `UPDATE Notification SET ReadAt = datetime('now','localtime') WHERE UserId = @userId AND ReadAt IS NULL`,
     { userId }
   );
-  return { marked: changes };
+  return { marked: result.changes };
 }
 
 module.exports = { notifyUser, notifyRole, unreadCount, listFor, markRead, markAllRead };
