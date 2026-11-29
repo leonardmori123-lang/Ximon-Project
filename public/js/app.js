@@ -7,7 +7,6 @@ const ROLE_SCREENS = {
     { label: 'Item list', href: '/items.html' },
     { label: 'Issuance slips', href: '/slips.html' },
     { label: 'Projects', href: '/projects.html' },
-    { label: 'Reports', href: null },
   ],
   foreman: [
     { label: 'File a requisition', href: '/rf-form.html' },
@@ -23,7 +22,6 @@ const ROLE_SCREENS = {
     { label: 'Suppliers', href: '/suppliers.html' },
     { label: 'Purchase requisitions', href: '/prs.html' },
     { label: 'Purchase orders', href: '/pos.html' },
-    { label: 'Late and outstanding deliveries', href: null },
   ],
   verifier: [
     { label: 'Open purchase orders', href: '/pos.html' },
