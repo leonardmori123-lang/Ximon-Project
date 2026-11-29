@@ -17,6 +17,7 @@ function createPurchaseRequisition(input) {
   const lines = input.lines;
   const userId = input.userId;
 
+  // 1. Take the next PR number and save the purchase requisition.
   const prNumber = nextNumber('PR');
   const saved = db.run(
     `INSERT INTO PurchaseRequisition (PrNumber, RequisitionId, ProjectId)
@@ -24,6 +25,7 @@ function createPurchaseRequisition(input) {
     { prNumber, requisitionId, projectId }
   );
   const prId = saved.lastId;
+  // 2. Save one line for each item that is short.
   for (const line of lines) {
     db.run(
       `INSERT INTO PRLine (PurchaseRequisitionId, ItemId, ShortQty)
@@ -31,6 +33,7 @@ function createPurchaseRequisition(input) {
       { prId, itemId: line.itemId, shortQty: line.shortQty }
     );
   }
+  // 3. Write the history and tell the purchaser.
   addDocHistory('PR', prId, null, 'pending', userId, null);
   notifyRole('purchaser', `${prNumber} was created from ${rfNumber}. Choose a supplier.`, `/pr.html?id=${prId}`);
   return { prNumber };

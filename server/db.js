@@ -11,11 +11,13 @@ try {
   throw new Error(`This app needs Node.js 22.13 or newer (you have ${process.version}). Install the current LTS from nodejs.org.`);
 }
 
+// The tests set DB_FILE so that they use their own database.
 const DB_FILE = process.env.DB_FILE || path.join(__dirname, '..', 'data', 'ximon.db');
 
 let db;
 let inTransaction = false;
 
+// Opens the database the first time it is needed, then keeps using the same one.
 function open() {
   if (!db) {
     if (DB_FILE !== ':memory:') fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
@@ -42,6 +44,8 @@ function clean(params = {}) {
 // Always pass values as named parameters (@name), never by joining text into the SQL,
 // so SQL injection cannot happen. Only pass the parameters the SQL actually uses.
 
+// Example: db.get('SELECT Code FROM Item WHERE ItemId = @id', { id: 1 })
+
 // Many rows.
 function all(sql, params) {
   return open().prepare(sql).all(clean(params));
@@ -53,6 +57,7 @@ function get(sql, params) {
 }
 
 // INSERT / UPDATE / DELETE.
+// Returns how many rows changed, and the id of a newly added row.
 function run(sql, params) {
   const result = open().prepare(sql).run(clean(params));
   return { changes: Number(result.changes), lastId: Number(result.lastInsertRowid) };
@@ -67,15 +72,17 @@ function exec(sql) {
 // SQLite lets only one write transaction run at a time, and this server handles one request
 // at a time while it runs, so two people can never reserve the same stock together.
 function transaction(work) {
+  // Already inside a transaction: this work simply becomes part of it.
   if (inTransaction) return work();
   const d = open();
-  d.exec('BEGIN IMMEDIATE');
+  d.exec('BEGIN IMMEDIATE');  // start
   inTransaction = true;
   try {
     const result = work();
-    d.exec('COMMIT');
+    d.exec('COMMIT');  // save everything
     return result;
   } catch (err) {
+    // Something failed: undo everything, then pass the error on.
     try { d.exec('ROLLBACK'); } catch { /* already rolled back */ }
     throw err;
   } finally {
@@ -83,6 +90,7 @@ function transaction(work) {
   }
 }
 
+// True when the database refused a duplicate, such as the same item code twice.
 function isUniqueError(err) {
   return Boolean(err && err.code === 'ERR_SQLITE_ERROR' && /UNIQUE constraint failed/.test(err.message));
 }

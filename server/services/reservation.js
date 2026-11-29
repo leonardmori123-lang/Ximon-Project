@@ -7,6 +7,7 @@ const { planReservation } = require('./stockRules');
 const { isItemLow, alertIfNewlyLow } = require('./lowStock');
 
 // Returns the shortages: [{ itemId, shortQty }]. Empty when everything was reserved.
+// approveRequisition (requisitions.js) calls this.
 function reserveForRequisition(requisitionId) {
   // Items are always handled in the same order. SQLite also lets only one write run at a time,
   // so two approvals can never reserve the same units.
@@ -16,6 +17,7 @@ function reserveForRequisition(requisitionId) {
   );
 
   const shortages = [];
+  // For each item: set aside what we can, and note what is missing.
   for (const line of lines) {
     const stock = db.get('SELECT ROUND(OnHand - Reserved, 2) AS Available FROM Item WHERE ItemId = @itemId', { itemId: line.ItemId });
     const plan = planReservation(line.Quantity, stock.Available);

@@ -1,3 +1,4 @@
+// The projects page (owner): add, edit, set the material budget and delete.
 const rows = document.getElementById('rows');
 const empty = document.getElementById('empty');
 const errorBox = document.getElementById('error');
@@ -5,6 +6,7 @@ const form = document.getElementById('project-form');
 const formError = document.getElementById('form-error');
 const modal = new bootstrap.Modal(document.getElementById('project-modal'));
 
+// A short way to find a part of the page by its id.
 function field(id) {
   return document.getElementById(id);
 }
@@ -12,12 +14,14 @@ function field(id) {
 let editingId = null;
 let editingCode = '';
 
+// What is left of the budget. It turns red when below zero.
 function leftCell(p) {
   if (p.LeftCentavos === null) return h('td', { class: 'num text-muted' }, '-');
   if (p.LeftCentavos < 0) return h('td', { class: 'num status-bad' }, pesos(p.LeftCentavos), h('span', { class: 'badge text-bg-danger ms-2' }, 'Over'));
   return h('td', { class: 'num' }, pesos(p.LeftCentavos));
 }
 
+// Draws the project table.
 function render(projects) {
   rows.replaceChildren(); // empty the table, then add one row for each project
   for (const p of projects) {
@@ -45,6 +49,7 @@ function render(projects) {
   empty.hidden = projects.length > 0;
 }
 
+// Shows the window. project is null when adding.
 function openForm(project) {
   const title = document.getElementById('modal-title');
   if (project) {
@@ -74,6 +79,7 @@ function openForm(project) {
   modal.show();
 }
 
+// Saves the window.
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
   showError(formError, '');
@@ -119,6 +125,7 @@ async function deleteProject() {
   }
 }
 
+// Gets the projects from the server, then draws them.
 async function load() {
   showError(errorBox, '');
   try {
@@ -129,6 +136,7 @@ async function load() {
   }
 }
 
+// Runs when the page opens.
 async function start() {
   await startPage(['owner']);
   document.getElementById('add').addEventListener('click', () => openForm(null));

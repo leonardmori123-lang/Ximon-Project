@@ -1,3 +1,4 @@
+// The suppliers page (purchaser): add, edit and set prices.
 const rows = document.getElementById('rows');
 const empty = document.getElementById('empty');
 const errorBox = document.getElementById('error');
@@ -6,6 +7,7 @@ const formError = document.getElementById('form-error');
 const pricesSection = document.getElementById('prices');
 const priceRows = document.getElementById('price-rows');
 
+// A short way to find a part of the page by its id.
 function field(id) {
   return document.getElementById(id);
 }
@@ -14,6 +16,7 @@ let suppliers = [];
 let editingId = null;
 let pricedSupplierId = null;
 
+// Draws the supplier table.
 function render() {
   rows.replaceChildren(); // empty the table, then add one row for each supplier
   for (const s of suppliers) {
@@ -43,6 +46,7 @@ function render() {
   empty.hidden = suppliers.length > 0;
 }
 
+// Shows the form. supplier is null when adding.
 function openForm(supplier) {
   const title = document.getElementById('form-title');
   if (supplier) {
@@ -76,11 +80,13 @@ function openForm(supplier) {
   field('f-name').focus();
 }
 
+// Hides the form.
 function closeForm() {
   form.hidden = true;
   editingId = null;
 }
 
+// Saves the form.
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
   showError(formError, '');
@@ -119,6 +125,7 @@ function priceRow(supplierId, price) {
     placeholder: 'No price yet', 'aria-label': `Price of ${price.Code}`,
   });
   const note = h('span', { class: 'hint ms-2' });
+  // Saves the price typed in this row.
   async function save() {
     const centavos = toCentavos(input.value);
     if (centavos === null) {
@@ -149,6 +156,7 @@ function priceRow(supplierId, price) {
     h('td', { class: 'text-nowrap' }, h('button', { class: 'btn btn-sm btn-outline-secondary', type: 'button', onclick: save }, 'Save'), note));
 }
 
+// Shows the price list of one supplier.
 async function showPrices(supplierId) {
   showError(errorBox, '');
   try {
@@ -174,6 +182,7 @@ async function refreshCounts() {
   } catch { /* the next full load will show it */ }
 }
 
+// Gets the suppliers from the server, then draws them.
 async function load() {
   showError(errorBox, '');
   try {
@@ -192,6 +201,7 @@ async function load() {
   }
 }
 
+// Runs when the page opens.
 async function start() {
   await startPage(['purchaser']);
   document.getElementById('add').addEventListener('click', () => openForm(null));

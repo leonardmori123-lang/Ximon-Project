@@ -1,3 +1,5 @@
+// Requisition addresses (/api/requisitions). POST = do something new, PUT = change, GET = read.
+// The real work is in services/requisitions.js.
 const express = require('express');
 const { ROLES, requireRole } = require('../auth');
 const { parseId } = require('../services/errors');

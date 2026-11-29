@@ -9,6 +9,7 @@ const { createPurchaseRequisition } = require('./handoff');
 const { addDocHistory, getDocHistory } = require('./history');
 const { notifyUser, notifyRole } = require('./notifications');
 
+// The details at the top of a requisition, with the project and people's names.
 const HEADER_SQL = `
   SELECT r.RequisitionId, r.RfNumber, r.ProjectId, p.Code AS ProjectCode, p.Name AS ProjectName,
          r.RequestedBy, u.FullName AS RequestedByName,
@@ -37,12 +38,14 @@ function nameOf(userId) {
   return user.FullName;
 }
 
+// The owner sees every requisition. A foreman sees only his own.
 function assertCanView(user, rf) {
   if (user.role === 'owner') return;
   if (user.role === 'foreman' && rf.RequestedBy === user.id) return;
   throw new HttpError(403, 'You cannot open this requisition.');
 }
 
+// The list page. status is an optional filter.
 function listRequisitions(user, status) {
   if (user.role !== 'owner' && user.role !== 'foreman') {
     throw new HttpError(403, 'Your role cannot see requisitions yet.');
@@ -59,6 +62,7 @@ function listRequisitions(user, status) {
   return db.all(`${HEADER_SQL} ${whereSql} ORDER BY r.RequisitionId DESC`, params);
 }
 
+// Everything for one requisition page.
 function getRequisition(user, id) {
   const rf = db.get(`${HEADER_SQL} WHERE r.RequisitionId = @id`, { id });
   if (!rf) throw new HttpError(404, 'Requisition not found.');
@@ -106,6 +110,7 @@ function checkProjectAndItems(input) {
   }
 }
 
+// Saves the item lines.
 function insertLines(requisitionId, lines) {
   for (const line of lines) {
     db.run('INSERT INTO RequisitionLine (RequisitionId, ItemId, Quantity) VALUES (@requisitionId, @itemId, @quantity)',
@@ -113,6 +118,7 @@ function insertLines(requisitionId, lines) {
   }
 }
 
+// The foreman files a new requisition: check it, number it, save it, tell the owner.
 function createRequisition(user, body) {
   const input = validateRfInput(body);
   return db.transaction(() => {
@@ -140,6 +146,8 @@ function explainNoChange(id, user, needStatus, mustBeOwner) {
   return new HttpError(409, `This requisition is ${row.Status.replace('_', ' ')}, but it must be ${needStatus} for this action.`);
 }
 
+// The owner approves: reserve the stock, make a purchase requisition for what is missing, notify.
+// "AND Status = 'pending'" means it cannot be approved twice.
 function approveRequisition(user, id) {
   return db.transaction(() => {
     const result = db.run(
@@ -176,6 +184,7 @@ function approveRequisition(user, id) {
   });
 }
 
+// The owner sends it back with a reason.
 function returnRequisition(user, id, reasonText) {
   const reason = String(reasonText || '').trim();
   if (!reason || reason.length > 300) throw new HttpError(400, 'Write the reason for returning it, up to 300 characters.');
@@ -288,6 +297,7 @@ function cancelApprovedRequisition(user, id, reasonText) {
   });
 }
 
+// The foreman fixes a returned requisition and sends it again. The old lines are replaced.
 function reviseRequisition(user, id, body) {
   const input = validateRfInput(body);
   return db.transaction(() => {

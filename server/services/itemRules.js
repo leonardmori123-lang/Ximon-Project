@@ -9,6 +9,7 @@ function validateItemInput(body, options) {
 
   if (creating) {
     item.code = String(input.code || '').trim().toUpperCase();
+    // The pattern allows capital letters, digits and dashes, 2 to 30 characters.
     if (!/^[A-Z0-9][A-Z0-9-]{1,29}$/.test(item.code)) {
       throw new HttpError(400, 'Item code: 2 to 30 characters, letters, digits and dashes only, like HDPE-001.');
     }
@@ -27,6 +28,7 @@ function validateItemInput(body, options) {
   let reorderPoint = input.reorderPoint;
   if (reorderPoint === undefined || reorderPoint === '') reorderPoint = 0; // empty means 0
   item.reorderPoint = Number(reorderPoint);
+  // "!(x >= 0)" is also true when x is not a number.
   if (!(item.reorderPoint >= 0) || item.reorderPoint > 1000000 || !hasTwoDecimals(item.reorderPoint)) {
     throw new HttpError(400, 'Reorder point must be zero or more, with at most 2 decimals.');
   }
@@ -39,6 +41,7 @@ function validateItemInput(body, options) {
   }
 
   item.isTool = Boolean(input.isTool);
+  // A new item is always active. Only editing can switch it off.
   item.isActive = true;
   if (!creating && input.isActive === false) item.isActive = false;
   return item;

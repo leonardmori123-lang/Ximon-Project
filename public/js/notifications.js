@@ -1,8 +1,10 @@
+// The notifications page.
 const list = document.getElementById('list');
 const empty = document.getElementById('empty');
 const errorBox = document.getElementById('error');
 const markAll = document.getElementById('mark-all');
 
+// Marks it as read, then opens the page it is about.
 async function openNotification(n) {
   try {
     if (!n.IsRead) await api(`/api/notifications/${n.NotificationId}/read`, { method: 'POST' });
@@ -15,6 +17,7 @@ async function openNotification(n) {
   }
 }
 
+// Makes one notification row.
 function row(n) {
   // An unread notification is highlighted and its text is bold.
   let boxClass = 'screen-item note-unread';
@@ -24,6 +27,7 @@ function row(n) {
     textClass = '';
   }
 
+  // Use our own function instead of just following the link.
   function whenClicked(event) {
     event.preventDefault();
     openNotification(n);
@@ -34,6 +38,7 @@ function row(n) {
     h('span', { class: 'note text-nowrap' }, n.CreatedAt));
 }
 
+// Gets my notifications from the server and shows them.
 async function load() {
   showError(errorBox, '');
   try {
@@ -50,12 +55,14 @@ async function load() {
   }
 }
 
+// The "Mark all as read" button.
 markAll.addEventListener('click', async () => {
   await api('/api/notifications/read-all', { method: 'POST' });
   await load();
   refreshBell();
 });
 
+// Runs when the page opens.
 async function start() {
   await startPage();
   await load();

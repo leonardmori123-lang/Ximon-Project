@@ -19,6 +19,7 @@ const db = require('../db');
 const { isLowStock } = require('./stockRules');
 const { notifyRole } = require('./notifications');
 
+// The stock numbers of one item.
 function readItem(itemId) {
   return db.get('SELECT Code, OnHand, Reserved, ReorderPoint, IsActive FROM Item WHERE ItemId = @itemId', { itemId });
 }

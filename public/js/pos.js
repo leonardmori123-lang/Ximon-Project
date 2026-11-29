@@ -1,3 +1,4 @@
+// The list of purchase orders.
 const rows = document.getElementById('rows');
 const empty = document.getElementById('empty');
 const errorBox = document.getElementById('error');
@@ -5,6 +6,7 @@ const statusSelect = document.getElementById('status');
 // The delivery verifier sees the POs without money, and cannot open a PR.
 let isVerifier = false;
 
+// Gets the list for the chosen status and shows it.
 async function load() {
   showError(errorBox, '');
   const status = statusSelect.value;
@@ -37,6 +39,7 @@ async function load() {
   }
 }
 
+// Runs when the page opens: fills the status filter, then loads the list.
 async function start() {
   const user = await startPage(['purchaser', 'owner', 'verifier']);
   isVerifier = user.role === 'verifier';

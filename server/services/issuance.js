@@ -11,6 +11,8 @@ const { HttpError } = require('./errors');
 const SLIP_STATUSES = ['prepared', 'released', 'acknowledged', 'cancelled'];
 const NOW = `datetime('now','localtime')`;
 
+// The details at the top of one slip. JOIN adds the names from other tables.
+// LEFT JOIN keeps the row even when nobody has released or received it yet.
 const SLIP_HEADER_SQL = `
   SELECT s.SlipId, s.SlipNumber, s.Status, s.RequisitionId, r.RfNumber, r.RequestedBy, r.Purpose,
          p.Code AS ProjectCode, p.Name AS ProjectName, u.FullName AS RequestedByName,
@@ -26,6 +28,7 @@ const SLIP_HEADER_SQL = `
   LEFT JOIN AppUser rb ON rb.UserId = s.ReleasedBy
   LEFT JOIN AppUser ab ON ab.UserId = s.AcknowledgedBy`;
 
+// The owner and the custodian see every slip. A foreman sees only his own.
 function assertCanView(user, slip) {
   if (user.role === 'owner' || user.role === 'custodian') return;
   if (user.role === 'foreman' && slip.RequestedBy === user.id) return;
@@ -48,6 +51,7 @@ function listReleasable() {
     ORDER BY r.RequisitionId`);
 }
 
+// The slip list page. status is an optional filter.
 function listSlips(user, status) {
   if (status && !SLIP_STATUSES.includes(status)) throw new HttpError(400, 'Unknown status.');
   const where = [];
@@ -72,6 +76,7 @@ function listSlips(user, status) {
   );
 }
 
+// One slip with its items and history.
 function getSlip(user, id) {
   const row = db.get(`${SLIP_HEADER_SQL} WHERE s.SlipId = @id`, { id });
   if (!row) throw new HttpError(404, 'Slip not found.');
@@ -90,6 +95,7 @@ function getSlip(user, id) {
 // The warehouse prepares a slip for everything reserved and not yet issued on one requisition.
 function prepareSlip(user, requisitionId) {
   return db.transaction(() => {
+    // 1. The requisition must be approved and have no open slip.
     const rf = db.get('SELECT Status FROM Requisition WHERE RequisitionId = @id', { id: requisitionId });
     if (!rf) throw new HttpError(404, 'Requisition not found.');
     if (!['approved', 'partly_fulfilled'].includes(rf.Status)) {
@@ -101,6 +107,7 @@ function prepareSlip(user, requisitionId) {
     );
     if (open) throw new HttpError(409, `${open.SlipNumber} is still open for this requisition.`);
 
+    // 2. Take every item that is reserved but not yet issued.
     const lines = db.all(
       `SELECT LineId, ItemId, ROUND(QtyReserved - QtyIssued, 2) AS Qty
        FROM RequisitionLine WHERE RequisitionId = @id AND QtyReserved - QtyIssued > 0 ORDER BY LineId`,
@@ -108,6 +115,7 @@ function prepareSlip(user, requisitionId) {
     );
     if (!lines.length) throw new HttpError(409, 'Nothing is reserved and waiting to be released.');
 
+    // 3. Save the slip and its lines.
     const slipNumber = nextNumber('IS');
     const saved = db.run(
       'INSERT INTO IssuanceSlip (SlipNumber, RequisitionId, PreparedBy) VALUES (@slipNumber, @requisitionId, @userId)',
@@ -126,6 +134,7 @@ function prepareSlip(user, requisitionId) {
   });
 }
 
+// Finds out why an UPDATE changed nothing, to give a clear message.
 function explainNoChange(id, needStatus) {
   const row = db.get('SELECT Status FROM IssuanceSlip WHERE SlipId = @id', { id });
   if (!row) return new HttpError(404, 'Slip not found.');
@@ -213,6 +222,7 @@ function acknowledgeSlip(user, id, remarksText) {
   if (remarks.length > 200) throw new HttpError(400, 'Remarks can be up to 200 characters.');
 
   return db.transaction(() => {
+    // 1. Only the requestor can confirm, and only a released slip.
     const head = db.get(
       `SELECT s.Status, s.RequisitionId, s.ReleasedBy, s.SlipNumber, r.RequestedBy, r.ProjectId
        FROM IssuanceSlip s JOIN Requisition r ON r.RequisitionId = s.RequisitionId
@@ -223,6 +233,7 @@ function acknowledgeSlip(user, id, remarksText) {
     if (head.RequestedBy !== user.id) throw new HttpError(403, 'Only the requestor can confirm receipt.');
     if (head.Status !== 'released') throw new HttpError(409, 'This slip is not waiting for confirmation.');
 
+    // 2. Mark the slip as received.
     db.run(
       `UPDATE IssuanceSlip SET Status = 'acknowledged', AcknowledgedBy = @userId, AcknowledgedAt = ${NOW}, Remarks = @remarks
        WHERE SlipId = @id`,
@@ -233,6 +244,7 @@ function acknowledgeSlip(user, id, remarksText) {
       'SELECT RequisitionLineId, ItemId, Quantity FROM IssuanceLine WHERE SlipId = @id ORDER BY ItemId',
       { id }
     );
+    // 3. Take each item out of stock, then update the requisition.
     for (const line of lines) {
       issueLine(line, head, id);
     }

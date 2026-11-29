@@ -15,6 +15,7 @@ function todayString(d = new Date()) {
   return `${d.getFullYear()}-${twoDigits(d.getMonth() + 1)}-${twoDigits(d.getDate())}`;
 }
 
+// Refuses impossible dates such as 2026-02-30.
 function isRealDate(text) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
   const parts = text.split('-'); // ["2026", "11", "29"]

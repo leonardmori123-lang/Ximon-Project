@@ -16,6 +16,7 @@ function round2(n) {
   return Math.round(n * 100) / 100;
 }
 
+// The stock history of one item, with the On hand after each row.
 function getItemHistory(itemId) {
   const item = db.get(
     'SELECT ItemId, Code, Description, Unit, OnHand, Reserved FROM Item WHERE ItemId = @itemId',
@@ -36,6 +37,7 @@ function getItemHistory(itemId) {
     { itemId }
   );
 
+  // Add up the log one row at a time, to get the On hand after each row.
   let running = 0;
   const rows = [];
   for (const row of log) {

@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS StockTransaction (
   Note          TEXT
 );
 
+-- The slip for items leaving the warehouse.
+-- Status goes: prepared, then released, then acknowledged (received). A prepared slip can be cancelled.
 CREATE TABLE IF NOT EXISTS IssuanceSlip (
   SlipId         INTEGER PRIMARY KEY AUTOINCREMENT,
   SlipNumber     TEXT NOT NULL UNIQUE,
@@ -30,6 +32,7 @@ CREATE TABLE IF NOT EXISTS IssuanceSlip (
   Remarks        TEXT
 );
 
+-- The items listed on one slip.
 CREATE TABLE IF NOT EXISTS IssuanceLine (
   SlipLineId        INTEGER PRIMARY KEY AUTOINCREMENT,
   SlipId            INTEGER NOT NULL REFERENCES IssuanceSlip(SlipId),

@@ -1,11 +1,14 @@
+// The item list: read, add and edit items. Stock quantities are never typed in here.
 const db = require('../db');
 const { HttpError } = require('./errors');
 const { validateItemInput } = require('./itemRules');
 const { isLowStock } = require('./stockRules');
 
+// Available = On hand minus Reserved.
 const ITEM_COLUMNS = `ItemId, Code, Description, Unit, Location, OnHand, Reserved,
   ROUND(OnHand - Reserved, 2) AS Available, ReorderPoint, LeadTimeDays, IsTool, IsActive`;
 
+// All items. options.includeInactive also shows the items that are switched off.
 function listItems(options) {
   let where = 'WHERE IsActive = 1';
   if (options.includeInactive) where = '';
@@ -21,6 +24,7 @@ function listItems(options) {
   return items;
 }
 
+// Checks the form, then saves. A new item starts with no stock.
 function createItem(body) {
   const item = validateItemInput(body, { creating: true });
   try {
@@ -39,6 +43,7 @@ function createItem(body) {
   }
 }
 
+// Changes the details. "changes" is 0 when no item has that id.
 function updateItem(id, body) {
   const item = validateItemInput(body, { creating: false });
   const result = db.run(

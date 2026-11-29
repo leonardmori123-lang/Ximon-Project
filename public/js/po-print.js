@@ -1,7 +1,9 @@
+// The printable purchase order, laid out like a paper form.
 const sheet = document.getElementById('sheet');
 const errorBox = document.getElementById('error');
 const id = new URLSearchParams(location.search).get('id');
 
+// A label and its value. A dash shows when the value is empty.
 function pair(label, value) {
   return [h('dt', null, label), h('dd', null, value || '-')];
 }
@@ -12,6 +14,7 @@ function totalRow(label, value, extra = '') {
     h('td', { colSpan: 6, class: 'label' }, label), h('td', { class: 'num' }, value));
 }
 
+// Builds the whole sheet.
 function render(po) {
   // One paragraph for each supplier detail that was filled in.
   const supplierLines = [];
@@ -67,8 +70,10 @@ function render(po) {
       h('div', null, h('div', { class: 'name' }), h('div', { class: 'line' }, 'Approved by (Owner or manager)'))));
 }
 
+// Runs when the page opens.
 async function start() {
   await startPage(['purchaser', 'owner']);
+  // window.print() opens the browser's print window.
   document.getElementById('print').addEventListener('click', () => window.print());
   if (!id) {
     showError(errorBox, 'No purchase order chosen.');

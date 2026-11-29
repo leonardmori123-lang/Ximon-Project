@@ -13,6 +13,7 @@ const {
 
 // ---------- Suppliers ----------
 
+// The supplier list, with how many prices each one has.
 function listSuppliers() {
   return db.all(
     `SELECT s.SupplierId, s.Name, s.ContactPerson, s.Phone, s.Email, s.Address, s.PaymentTerms,
@@ -49,6 +50,7 @@ function assertNameFree(name, exceptId) {
   if (taken) throw new HttpError(409, 'A supplier with that name already exists.');
 }
 
+// Adds a supplier.
 function createSupplier(body) {
   const s = validateSupplierInput(body, { creating: true });
   assertNameFree(s.name);
@@ -68,6 +70,7 @@ function createSupplier(body) {
   }
 }
 
+// Changes a supplier.
 function updateSupplier(id, body) {
   const s = validateSupplierInput(body, { creating: false });
   if (!db.get('SELECT 1 AS ok FROM Supplier WHERE SupplierId = @id', { id })) throw new HttpError(404, 'Supplier not found.');
@@ -94,6 +97,7 @@ function saveSupplierPrice(supplierId, itemId, unitPriceCentavos) {
   const price = checkUnitPrice(unitPriceCentavos);
   if (!db.get('SELECT 1 AS ok FROM Supplier WHERE SupplierId = @supplierId', { supplierId })) throw new HttpError(404, 'Supplier not found.');
   if (!db.get('SELECT 1 AS ok FROM Item WHERE ItemId = @itemId', { itemId })) throw new HttpError(404, 'Item not found.');
+  // ON CONFLICT: this supplier already has a price for this item, so update it.
   db.run(
     `INSERT INTO SupplierPrice (SupplierId, ItemId, UnitPriceCentavos) VALUES (@supplierId, @itemId, @price)
      ON CONFLICT (SupplierId, ItemId) DO UPDATE SET UnitPriceCentavos = @price, UpdatedAt = datetime('now','localtime')`,
@@ -116,6 +120,7 @@ const OPEN_FOR_DECISION = ['pending', 'on_hold'];
 // every approved PR that has no PO yet. A PR still waiting for the owner is not counted, so the PR being
 // checked never counts itself.
 function committedCentavos(projectId) {
+  // COALESCE(..., 0) gives 0 when the project has no purchase order yet.
   const pos = db.get('SELECT COALESCE(SUM(TotalCentavos), 0) AS total FROM PurchaseOrder WHERE ProjectId = @projectId', { projectId }).total;
   const waiting = db.all(
     `SELECT l.ShortQty, l.UnitPriceCentavos
@@ -175,6 +180,7 @@ function listPrs(status) {
   return list;
 }
 
+// Everything for one PR page: lines, total, budget check, and which buttons are allowed.
 function getPr(user, id) {
   const pr = db.get(
     `SELECT pr.PurchaseRequisitionId, pr.PrNumber, pr.Status, pr.Reason, pr.OverBudget, pr.OwnerNote,
@@ -262,6 +268,7 @@ function getPr(user, id) {
 // A pending PR stays pending. A held PR goes back to pending, so the owner decides again.
 function savePrices(user, id, body) {
   const input = body || {};
+  // 1. A supplier must be chosen, and the PR must still be open for pricing.
   const supplierId = Number(input.supplierId);
   if (!Number.isInteger(supplierId) || supplierId <= 0) throw new HttpError(400, 'Choose a supplier.');
 
@@ -280,6 +287,7 @@ function savePrices(user, id, body) {
     }
     const prices = validatePriceLines(input.lines, prLineIds);
 
+    // 2. Save the supplier and the price on every line.
     for (const line of prices) {
       db.run(
         `UPDATE PRLine SET SupplierId = @supplierId, UnitPriceCentavos = @price
@@ -288,6 +296,7 @@ function savePrices(user, id, body) {
       );
     }
 
+    // 3. Was it on hold?
     // Resubmitting a held PR clears the hold, so the owner sees a clean pending PR.
     const wasHeld = pr.Status === 'on_hold';
     if (wasHeld) {
@@ -303,6 +312,7 @@ function savePrices(user, id, body) {
       db.run(`UPDATE PurchaseRequisition SET UpdatedAt = datetime('now','localtime') WHERE PurchaseRequisitionId = @id`, { id });
     }
 
+    // 4. Tell the owner, with a warning when over budget.
     const saved = db.all('SELECT ShortQty, UnitPriceCentavos FROM PRLine WHERE PurchaseRequisitionId = @id', { id });
     const overBudget = projectBudgetCheck(pr.ProjectId, prTotal(saved)).overBudget;
     let message = `${pr.PrNumber} has a supplier and prices and needs your approval.`;
@@ -320,6 +330,7 @@ function savePrices(user, id, body) {
 // supplier and a price on every line. A held PR comes back through savePrices above.
 // The foreman who asked for the RF is told the result, without the reason and without any money.
 function decidePr(user, id, action, body) {
+  // DECISIONS (purchasingRules.js) says which status each action starts from and ends in.
   const rule = DECISIONS[action];
   const input = body || {};
   let reason = null;
@@ -339,6 +350,7 @@ function decidePr(user, id, action, body) {
     if (!rule.from.includes(pr.Status)) {
       throw new HttpError(409, `This purchase requisition is ${pr.Status.replace('_', ' ')}, so it cannot be ${rule.done}.`);
     }
+    // 1. To approve, every line needs a price, and a note is needed if over budget.
     let overBudget = false;
     if (action === 'approve') {
       const count = db.get(
@@ -357,6 +369,7 @@ function decidePr(user, id, action, body) {
       }
     }
 
+    // 2. Save the decision.
     const result = db.run(
       `UPDATE PurchaseRequisition
        SET Status = @to, Reason = @reason, OverBudget = @overBudget, OwnerNote = @note, DecidedBy = @userId,
@@ -369,6 +382,7 @@ function decidePr(user, id, action, body) {
     addDocHistory('PR', id, pr.Status, rule.to, user.id, reason || note);
 
     // The purchasers hear the reason. The requestor hears only the outcome, on the RF page (the foreman cannot open the PR page).
+    // 3. Tell the purchaser and the requestor.
     let outcome;
     if (action === 'approve') {
       outcome = 'was approved.';
@@ -407,6 +421,7 @@ function createPo(user, prId, body) {
     if (pr.Status !== 'approved') {
       throw new HttpError(409, `This purchase requisition is ${pr.Status.replace('_', ' ')}, so it cannot become a purchase order. Only an approved one can.`);
     }
+    // Only one purchase order for each PR.
     const existing = db.get('SELECT PoNumber FROM PurchaseOrder WHERE PurchaseRequisitionId = @prId', { prId });
     if (existing) throw new HttpError(409, `This purchase requisition already has a purchase order (${existing.PoNumber}).`);
 
@@ -425,12 +440,14 @@ function createPo(user, prId, body) {
     }
     const supplier = db.get('SELECT SupplierId, PaymentTerms, LeadTimeDays FROM Supplier WHERE SupplierId = @id', { id: lines[0].SupplierId });
 
+    // Add up the money.
     const lineTotals = [];
     for (const line of lines) {
       lineTotals.push(lineTotal(line.ShortQty, line.UnitPriceCentavos));
     }
     const totals = poTotals(lineTotals, input.discountPercent);
 
+    // Save the purchase order, then its lines.
     const poNumber = nextNumber('PO');
     const saved = db.run(
       `INSERT INTO PurchaseOrder (PoNumber, PurchaseRequisitionId, SupplierId, ProjectId, PaymentTerms, ExpectedDeliveryDate,

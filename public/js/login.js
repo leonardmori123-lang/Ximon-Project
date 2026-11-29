@@ -1,3 +1,5 @@
+// The login page (index.html).
+// getElementById finds a part of the HTML page by its id.
 const form = document.getElementById('login-form');
 const errorBox = document.getElementById('error');
 
@@ -8,8 +10,9 @@ async function goToAppIfLoggedIn() {
 }
 goToAppIfLoggedIn();
 
+// When Log in is pressed: send the username and password to the server.
 form.addEventListener('submit', async (event) => {
-  event.preventDefault();
+  event.preventDefault();  // stops the browser from reloading the page
   errorBox.hidden = true;
   try {
     const res = await fetch('/api/login', {

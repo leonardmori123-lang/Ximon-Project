@@ -4,6 +4,7 @@ const db = require('../db');
 
 const router = express.Router();
 
+// If counting the users works, the database works.
 router.get('/', (req, res) => {
   try {
     const users = db.get('SELECT COUNT(*) AS n FROM AppUser').n;

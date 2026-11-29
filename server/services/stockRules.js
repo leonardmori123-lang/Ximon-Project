@@ -1,5 +1,6 @@
 // True when n is a real number with at most 2 decimals (2.5 and 3 pass, 1.005 does not).
 function hasTwoDecimals(n) {
+  // 1e-6 is a very small number. It forgives tiny computer rounding errors.
   return Number.isFinite(n) && Math.abs(n * 100 - Math.round(n * 100)) < 1e-6;
 }
 

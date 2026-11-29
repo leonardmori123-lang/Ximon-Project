@@ -29,6 +29,7 @@ const ROLE_SCREENS = {
   ],
 };
 
+// Makes one row of the home menu.
 function screenRow(screen) {
   let tag = 'div';
   if (screen.href) tag = 'a'; // only a screen that is built can be clicked
@@ -37,6 +38,7 @@ function screenRow(screen) {
   return row;
 }
 
+// The home page: show this role's screens, then check that the database answers.
 async function start() {
   const user = await startPage();
   const screensBox = document.getElementById('screens');

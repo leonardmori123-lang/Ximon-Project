@@ -8,4 +8,5 @@ CREATE TABLE IF NOT EXISTS Notification (
   CreatedAt      TEXT NOT NULL DEFAULT (datetime('now','localtime')),
   ReadAt         TEXT
 );
+-- An index makes it faster to find one person's notifications.
 CREATE INDEX IF NOT EXISTS IX_Notification_User ON Notification (UserId, ReadAt);

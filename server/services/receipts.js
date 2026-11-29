@@ -12,6 +12,7 @@
 //
 // Call both inside the same db.transaction() as the receiving report, so a failed report leaves
 // no stock behind.
+// No screen calls these yet. They are ready for the Delivery module, and the tests check them.
 const db = require('../db');
 const { HttpError } = require('./errors');
 const { hasTwoDecimals, planAllocation } = require('./stockRules');
@@ -28,6 +29,7 @@ function isQuantity(n) {
   return n > 0 && n <= 1000000 && hasTwoDecimals(n);
 }
 
+// Delivered items: add them to On hand and write it in the stock log.
 function receiveStock(input) {
   const data = input || {};
   const itemId = data.itemId;
@@ -79,6 +81,7 @@ function allocateToRequisition(input) {
     const nothing = { allocated: [], slip: null };
     if (!['approved', 'partly_fulfilled'].includes(rf.Status)) return nothing; // the goods stay on the shelf as free stock
 
+    // Set aside what this requisition is still missing.
     const allocated = [];
     for (const line of lines) {
       const row = db.get(
@@ -99,6 +102,7 @@ function allocateToRequisition(input) {
     }
     if (!allocated.length) return nothing;
 
+    // Prepare a slip, unless one is already open.
     const open = db.get(
       `SELECT 1 AS ok FROM IssuanceSlip WHERE RequisitionId = @requisitionId AND Status IN ('prepared', 'released')`,
       { requisitionId }

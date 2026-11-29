@@ -16,8 +16,8 @@ CREATE TABLE IF NOT EXISTS Supplier (
   Address       TEXT,
   PaymentTerms  TEXT,
   LeadTimeDays  INTEGER NOT NULL DEFAULT 0 CHECK (LeadTimeDays >= 0),
-  Rating        INTEGER CHECK (Rating BETWEEN 1 AND 5),
-  IsApproved    INTEGER NOT NULL DEFAULT 1,
+  Rating        INTEGER CHECK (Rating BETWEEN 1 AND 5),  -- not used by the screens yet
+  IsApproved    INTEGER NOT NULL DEFAULT 1,  -- not used by the screens yet
   IsActive      INTEGER NOT NULL DEFAULT 1,
   CreatedAt     TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS PRLine (
 
 -- A price quoted by one supplier for one PR line. The screen shows the quotations side by side
 -- (price, terms, expected arrival). Count the suppliers per PR for the "at least 3 quotations" rule.
+-- Not used yet: no screen compares quotations.
 CREATE TABLE IF NOT EXISTS Quotation (
   QuotationId         INTEGER PRIMARY KEY AUTOINCREMENT,
   PrLineId            INTEGER NOT NULL REFERENCES PRLine(PrLineId),
@@ -103,7 +104,7 @@ CREATE TABLE IF NOT EXISTS PurchaseOrder (
   TotalCentavos         INTEGER NOT NULL DEFAULT 0 CHECK (TotalCentavos >= 0),
   CreatedBy             INTEGER NOT NULL REFERENCES AppUser(UserId),
   CreatedAt             TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-  SignedBy              INTEGER REFERENCES AppUser(UserId),
+  SignedBy              INTEGER REFERENCES AppUser(UserId),  -- not used yet
   SignedAt              TEXT,
   CHECK (TotalCentavos = SubtotalCentavos - DiscountCentavos - OtherDiscountCentavos + ShippingCentavos)
 );
@@ -119,6 +120,7 @@ CREATE TABLE IF NOT EXISTS POLine (
   LineTotalCentavos INTEGER NOT NULL CHECK (LineTotalCentavos >= 0),
   QtyReceived       REAL NOT NULL DEFAULT 0 CHECK (QtyReceived >= 0),
   UNIQUE (PurchaseOrderId, ItemId),
+  -- The database checks that line total = quantity x unit price.
   CHECK (LineTotalCentavos = CAST(ROUND(Quantity * UnitPriceCentavos) AS INTEGER))
 );
 
@@ -136,6 +138,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS UX_PurchaseOrder_PR ON PurchaseOrder(PurchaseR
 INSERT OR IGNORE INTO Supplier (Name, PaymentTerms, LeadTimeDays)
 VALUES ('Sample HDPE Supplier (test data)', '30 days', 30);
 
+-- WITH makes a short temporary list (code, price). Joining it to Item and Supplier finds their ids.
 WITH price(Code, Centavos) AS (
   VALUES ('HDPE-001', 53266), ('HDPE-002', 169127), ('HDPE-003', 43134),
          ('HDPE-004', 126059), ('HDPE-005', 98641), ('HDPE-006', 230384)

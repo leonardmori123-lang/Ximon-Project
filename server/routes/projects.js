@@ -1,3 +1,4 @@
+// Project addresses (/api/projects).
 const express = require('express');
 const { ROLES, requireLogin, requireRole } = require('../auth');
 const { parseId } = require('../services/errors');
@@ -16,6 +17,7 @@ router.get('/all', requireRole(ROLES.OWNER), (req, res) => {
   res.json(projects.listProjects());
 });
 
+// Add, change and delete a project.
 router.post('/', requireRole(ROLES.OWNER), (req, res) => {
   res.status(201).json(projects.createProject(req.body));
 });

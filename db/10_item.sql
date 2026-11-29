@@ -8,14 +8,14 @@ CREATE TABLE IF NOT EXISTS Item (
   Description  TEXT NOT NULL,
   Unit         TEXT NOT NULL,
   Location     TEXT,
-  OnHand       REAL NOT NULL DEFAULT 0 CHECK (OnHand >= 0),
-  Reserved     REAL NOT NULL DEFAULT 0 CHECK (Reserved >= 0),
-  ReorderPoint REAL NOT NULL DEFAULT 0,
-  LeadTimeDays INTEGER NOT NULL DEFAULT 0,
+  OnHand       REAL NOT NULL DEFAULT 0 CHECK (OnHand >= 0),  -- units in the warehouse
+  Reserved     REAL NOT NULL DEFAULT 0 CHECK (Reserved >= 0),  -- units promised to approved requisitions
+  ReorderPoint REAL NOT NULL DEFAULT 0,  -- "Low" when available stock is at or below this (0 = no alert)
+  LeadTimeDays INTEGER NOT NULL DEFAULT 0,  -- days it takes to get more
   IsTool       INTEGER NOT NULL DEFAULT 0,
-  IsActive     INTEGER NOT NULL DEFAULT 1,
+  IsActive     INTEGER NOT NULL DEFAULT 1,  -- 0 = switched off
   CreatedAt    TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-  CHECK (Reserved <= OnHand)
+  CHECK (Reserved <= OnHand)  -- we cannot promise more than we have
 );
 
 -- Sample items from the client's PO and BOQ. Stock, location, reorder point and lead time are

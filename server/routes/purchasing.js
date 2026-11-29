@@ -1,3 +1,5 @@
+// Purchasing addresses (/api/purchasing). requireRole says who may use each one.
+// The real work is in services/purchasing.js.
 const express = require('express');
 const { ROLES, requireRole } = require('../auth');
 const { parseId } = require('../services/errors');

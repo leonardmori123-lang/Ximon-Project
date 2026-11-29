@@ -1,8 +1,10 @@
+// The page of one issuance slip: details, items, buttons and history.
 const content = document.getElementById('content');
 const errorBox = document.getElementById('error');
 const id = new URLSearchParams(location.search).get('id');
 let user;
 
+// The details box.
 function info(s) {
   // The custodian cannot open requisition pages, so he gets the number as plain text.
   let requisition = s.RfNumber;
@@ -28,6 +30,7 @@ function info(s) {
   return box;
 }
 
+// The items table.
 function linesTable(s) {
   const body = h('tbody', null);
   for (const l of s.lines) {
@@ -40,6 +43,7 @@ function linesTable(s) {
       body));
 }
 
+// Who changed what, and when.
 function historyTable(s) {
   const body = h('tbody', null);
   for (const e of s.history) {
@@ -58,6 +62,7 @@ function historyTable(s) {
         body)));
 }
 
+// Runs a button, then reloads the page content.
 async function act(path, body, confirmText) {
   if (confirmText && !window.confirm(confirmText)) return;
   try {
@@ -68,6 +73,7 @@ async function act(path, body, confirmText) {
   }
 }
 
+// The custodian releases or cancels. The foreman confirms receipt.
 function actions(s) {
   if (user.role === 'custodian' && s.Status === 'prepared') {
     return h('div', { class: 'panel p-3 mt-4' },
@@ -85,6 +91,7 @@ function actions(s) {
     const sure = h('input', { class: 'form-check-input', type: 'checkbox', id: 'sure' });
     const button = h('button', { class: 'btn btn-ximon', type: 'button', disabled: true,
       onclick: () => act('acknowledge', { remarks: remarks.value }) }, 'Confirm receipt');
+    // The button works only after the box is ticked.
     sure.addEventListener('change', () => { button.disabled = !sure.checked; });
     return h('div', { class: 'panel p-3 mt-4' },
       h('p', { class: 'mb-3' }, 'Check the items you received against this slip, then confirm.'),
@@ -96,6 +103,7 @@ function actions(s) {
   return null;
 }
 
+// Gets the slip and builds the page.
 async function load() {
   showError(errorBox, '');
   try {
@@ -117,6 +125,7 @@ async function load() {
   }
 }
 
+// Runs when the page opens.
 async function start() {
   user = await startPage(['owner', 'custodian', 'foreman']);
   if (!id) {

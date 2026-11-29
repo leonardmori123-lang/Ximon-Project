@@ -1,7 +1,9 @@
+// The issuance slip list. The custodian also sees what is ready to be released.
 const errorBox = document.getElementById('error');
 const statusSelect = document.getElementById('status');
 let user;
 
+// Custodian only: requisitions that are waiting for a slip.
 async function loadReady() {
   const list = await api('/api/slips/releasable');
   const readyRows = document.getElementById('ready-rows');
@@ -16,6 +18,7 @@ async function loadReady() {
   document.getElementById('ready-empty').hidden = list.length > 0;
 }
 
+// Makes a slip, then opens it.
 async function prepare(requisitionId) {
   showError(errorBox, '');
   try {
@@ -27,6 +30,7 @@ async function prepare(requisitionId) {
   }
 }
 
+// The table of all slips.
 async function loadSlips() {
   const status = statusSelect.value;
   let url = '/api/slips';
@@ -44,6 +48,7 @@ async function loadSlips() {
   document.getElementById('empty').hidden = list.length > 0;
 }
 
+// Loads the tables. Only the custodian gets the "ready to release" one.
 async function load() {
   showError(errorBox, '');
   try {
@@ -54,6 +59,7 @@ async function load() {
   }
 }
 
+// Runs when the page opens. What shows depends on the role.
 async function start() {
   user = await startPage(['owner', 'custodian', 'foreman']);
   const isForeman = user.role === 'foreman';

@@ -12,6 +12,7 @@
 //
 // Call it inside the same db.transaction() as the receiving report and the receiveStock calls, so a failed
 // report leaves nothing behind. It stays synchronous (no async, no await).
+// No screen calls this yet. It is ready for the Delivery module, and the tests check it.
 const db = require('../db');
 const { HttpError } = require('./errors');
 const { hasTwoDecimals } = require('./stockRules');
@@ -33,6 +34,7 @@ function recordPoReceipt(input) {
   const lines = data.lines;
   const userId = data.userId;
   const reportNumber = data.reportNumber;
+  // 1. Check what was sent.
   if (!isId(poId)) throw new HttpError(400, 'recordPoReceipt needs the poId.');
   if (!isId(userId)) throw new HttpError(400, 'recordPoReceipt needs the userId of the person who received the goods.');
   if (!Array.isArray(lines) || lines.length === 0) throw new HttpError(400, 'List the received lines.');
@@ -47,6 +49,7 @@ function recordPoReceipt(input) {
     seen.push(line.poLineId);
   }
 
+  // 2. Check that the purchase order can still receive.
   return db.transaction(() => {
     const po = db.get(
       `SELECT po.PurchaseOrderId, po.PoNumber, po.Status, po.ProjectId, pr.RequisitionId
@@ -58,6 +61,7 @@ function recordPoReceipt(input) {
     if (!po) throw new HttpError(404, 'Purchase order not found.');
     if (po.Status === 'closed') throw new HttpError(409, `${po.PoNumber} is already closed, so nothing more can be received on it.`);
 
+    // 3. Add each received quantity to its line.
     const received = [];
     for (const line of lines) {
       const row = db.get(
@@ -80,6 +84,7 @@ function recordPoReceipt(input) {
       received.push({ poLineId: line.poLineId, itemId: row.ItemId, quantity: line.quantity });
     }
 
+    // 4. Nothing left to receive means closed. Otherwise it is partly delivered.
     const open = db.get(
       'SELECT COUNT(*) AS n FROM POLine WHERE PurchaseOrderId = @poId AND ROUND(Quantity - QtyReceived, 2) > 0',
       { poId }

@@ -1,8 +1,10 @@
+// The requisition list page (owner and foreman).
 const rows = document.getElementById('rows');
 const empty = document.getElementById('empty');
 const errorBox = document.getElementById('error');
 const statusSelect = document.getElementById('status');
 
+// Gets the list for the chosen status and shows it.
 async function load() {
   showError(errorBox, '');
   const status = statusSelect.value;
@@ -28,6 +30,7 @@ async function load() {
   }
 }
 
+// Runs when the page opens. The title and the first filter depend on the role.
 async function start() {
   const user = await startPage(['owner', 'foreman']);
   const isOwner = user.role === 'owner';

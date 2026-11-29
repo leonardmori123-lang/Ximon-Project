@@ -4,6 +4,7 @@
 const PR_LABELS = { pending: 'Pending approval', approved: 'Approved', on_hold: 'On hold', cancelled: 'Cancelled' };
 const PR_CLASSES = { pending: 'text-bg-warning', approved: 'text-bg-success', on_hold: 'text-bg-info', cancelled: 'text-bg-secondary' };
 
+// A coloured label for a PR status.
 function prBadge(status) {
   const color = PR_CLASSES[status] || 'text-bg-light';
   const label = PR_LABELS[status] || status;
@@ -24,6 +25,7 @@ function pesosPlain(centavos) {
 // Returns null when it is not an amount with at most 2 decimals, or is zero.
 function toCentavos(text) {
   const clean = String(text).trim().replace(/,/g, '');
+  // The pattern means digits, then maybe a dot and 1 or 2 more digits.
   if (!/^\d+(\.\d{1,2})?$/.test(clean)) return null;
   const centavos = Math.round(Number(clean) * 100);
   if (centavos > 0) return centavos;
@@ -45,6 +47,7 @@ function toBudgetCentavos(text) {
 const PO_LABELS = { open: 'Open', partly_delivered: 'Partly delivered', closed: 'Closed' };
 const PO_CLASSES = { open: 'text-bg-primary', partly_delivered: 'text-bg-warning', closed: 'text-bg-success' };
 
+// A coloured label for a PO status.
 function poBadge(status) {
   const color = PO_CLASSES[status] || 'text-bg-light';
   const label = PO_LABELS[status] || status;

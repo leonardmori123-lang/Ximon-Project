@@ -9,21 +9,25 @@
 const db = require('../db');
 const { HttpError } = require('./errors');
 
+// Saves one notification for one person.
 function notifyUser(userId, message, linkUrl) {
   db.run('INSERT INTO Notification (UserId, Message, LinkUrl) VALUES (@userId, @message, @linkUrl)',
     { userId, message, linkUrl: linkUrl || null });
 }
 
+// Sends the same message to every active person with that role.
 function notifyRole(role, message, linkUrl) {
   for (const person of db.all('SELECT UserId FROM AppUser WHERE Role = @role AND IsActive = 1', { role })) {
     notifyUser(person.UserId, message, linkUrl);
   }
 }
 
+// The red number on the Notifications button.
 function unreadCount(userId) {
   return db.get('SELECT COUNT(*) AS n FROM Notification WHERE UserId = @userId AND ReadAt IS NULL', { userId }).n;
 }
 
+// One person's newest 50 notifications.
 function listFor(userId, limit = 50) {
   return db.all(
     `SELECT NotificationId, Message, LinkUrl, substr(CreatedAt, 1, 16) AS CreatedAt, ReadAt IS NOT NULL AS IsRead
@@ -46,6 +50,7 @@ function markRead(userId, id) {
   }
 }
 
+// Marks all of one person's notifications as read.
 function markAllRead(userId) {
   const result = db.run(
     `UPDATE Notification SET ReadAt = datetime('now','localtime') WHERE UserId = @userId AND ReadAt IS NULL`,

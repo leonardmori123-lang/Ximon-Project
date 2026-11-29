@@ -28,12 +28,14 @@ function readCount(value) {
   return n;
 }
 
+// The custodian counted an item: save the new count (the Adjust button).
 function adjustStock(input) {
   const data = input || {};
   const itemId = data.itemId;
   const counted = data.counted;
   const reason = data.reason;
   const userId = data.userId;
+  // 1. Check what was typed.
   if (!isId(itemId)) throw new HttpError(400, 'adjustStock needs the itemId.');
   if (!isId(userId)) throw new HttpError(400, 'adjustStock needs the userId of the custodian.');
   const note = String(reason || '').trim();
@@ -41,6 +43,7 @@ function adjustStock(input) {
   if (note.length > 200) throw new HttpError(400, 'The reason can be up to 200 characters.');
   const count = readCount(counted);
 
+  // 2. Compare it with the saved stock.
   return db.transaction(() => {
     const row = db.get('SELECT Code, OnHand, Reserved FROM Item WHERE ItemId = @itemId', { itemId });
     if (!row) throw new HttpError(404, 'Item not found.');
@@ -54,6 +57,7 @@ function adjustStock(input) {
       if (row.Reserved === 1) unitWords = 'unit is';
       throw new HttpError(400, `${row.Reserved} ${unitWords} reserved for requisitions, so the count cannot be below ${row.Reserved}.`);
     }
+    // 3. Save the new count, log the difference and tell the owner.
     const change = Math.round((count - row.OnHand) * 100) / 100;
     const wasLow = isItemLow(itemId); // remember this before changing the stock
     db.run('UPDATE Item SET OnHand = ROUND(@count, 2) WHERE ItemId = @itemId', { count, itemId });

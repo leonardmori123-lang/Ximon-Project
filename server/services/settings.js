@@ -1,4 +1,5 @@
 // Limits and thresholds live in the Setting table, never in the code.
+// No screen uses these yet. They are saved for features that are not built.
 const db = require('../db');
 
 function getSetting(key) {

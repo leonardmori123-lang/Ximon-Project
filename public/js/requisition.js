@@ -1,8 +1,11 @@
+// The page of one requisition: details, items, documents, buttons and history.
+// load() near the bottom puts the parts together.
 const content = document.getElementById('content');
 const errorBox = document.getElementById('error');
 const id = new URLSearchParams(location.search).get('id');
 let user;
 
+// The details box.
 function info(rf) {
   const pairs = [
     ['Project', `${rf.ProjectCode}, ${rf.ProjectName}`],
@@ -25,6 +28,7 @@ function info(rf) {
 
 const STOCK_STATUSES = ['approved', 'partly_fulfilled', 'fulfilled'];
 
+// The items table.
 function linesTable(rf) {
   const showStock = STOCK_STATUSES.includes(rf.Status); // the stock columns only mean something after approval
 
@@ -58,6 +62,7 @@ function linesTable(rf) {
       body));
 }
 
+// A short note about the stock, under the table.
 function stockNote(rf) {
   if (!STOCK_STATUSES.includes(rf.Status)) return null;
   if (rf.Status === 'fulfilled') return h('p', { class: 'hint mt-2 mb-0' }, 'All items were issued. This requisition is closed.');
@@ -86,6 +91,7 @@ const PO_STATUSES = {
   closed: { label: 'Closed', color: 'text-bg-success' },
 };
 
+// A coloured label for a PR or PO status.
 function documentStatus(statuses, status) {
   const known = statuses[status] || { label: status, color: 'text-bg-light' };
   return h('span', { class: `badge ${known.color}` }, known.label);
@@ -112,6 +118,7 @@ function documentTrail(rf) {
         h('tbody', null, rows))));
 }
 
+// The issuance slips made for this requisition.
 function slipsPanel(rf) {
   if (!rf.slips || rf.slips.length === 0) return null;
   const body = h('tbody', null);
@@ -129,6 +136,7 @@ function slipsPanel(rf) {
         body)));
 }
 
+// Who changed what, and when.
 function historyTable(rf) {
   const body = h('tbody', null);
   for (const e of rf.history) {
@@ -152,6 +160,7 @@ function historyTable(rf) {
         body)));
 }
 
+// Runs a button: ask first if needed, send it to the server, then reload.
 async function act(path, body, confirmText) {
   if (confirmText && !window.confirm(confirmText)) return;
   try {
@@ -163,6 +172,7 @@ async function act(path, body, confirmText) {
   }
 }
 
+// Which buttons show depends on the role and the status.
 function actions(rf) {
   if (user.role === 'owner' && rf.Status === 'pending') {
     const reason = h('textarea', { class: 'form-control', id: 'return-reason', rows: 2, maxLength: 300, placeholder: 'Reason, required when returning' });
@@ -215,6 +225,7 @@ function actions(rf) {
   return null;
 }
 
+// Gets the requisition and builds the page.
 async function load() {
   showError(errorBox, '');
   try {
@@ -240,6 +251,7 @@ async function load() {
   }
 }
 
+// Runs when the page opens.
 async function start() {
   user = await startPage(['owner', 'foreman']);
   if (!id) {

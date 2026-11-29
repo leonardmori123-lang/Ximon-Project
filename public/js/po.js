@@ -1,3 +1,4 @@
+// The page of one purchase order.
 const content = document.getElementById('content');
 const errorBox = document.getElementById('error');
 const params = new URLSearchParams(location.search);
@@ -5,6 +6,7 @@ const id = params.get('id');
 // The delivery verifier sees the PO without money, cannot open the PR or the print view.
 let isVerifier = false;
 
+// The details box.
 function info(po) {
   // Join the supplier details that were filled in, with commas.
   const details = [];
@@ -85,6 +87,7 @@ function linesTable(po) {
       body));
 }
 
+// Who changed what, and when.
 function historyTable(po) {
   const body = h('tbody', null);
   for (const e of po.history) {
@@ -107,6 +110,7 @@ function historyTable(po) {
         body)));
 }
 
+// Gets the purchase order and builds the page.
 async function load() {
   showError(errorBox, '');
   try {
@@ -140,6 +144,7 @@ async function load() {
   }
 }
 
+// Runs when the page opens.
 async function start() {
   const user = await startPage(['purchaser', 'owner', 'verifier']);
   isVerifier = user.role === 'verifier';

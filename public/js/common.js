@@ -1,4 +1,5 @@
 // Shared by every page after login: API calls, the top bar, small helpers.
+// The words shown on screen for the codes saved in the database.
 const ROLE_NAMES = {
   owner: 'Owner or manager',
   foreman: 'Foreman or project in charge',
@@ -26,6 +27,8 @@ const STATUS_CLASSES = {
 
 // Builds an element without innerHTML, so text from the database can never run as code.
 // tag is the HTML tag, props are its settings (class, onclick, ...), children go inside it.
+// Example: h('p', { class: 'hint' }, 'Hello') makes <p class="hint">Hello</p>.
+// All the pages use h() to build what you see.
 function h(tag, props, ...children) {
   const el = document.createElement(tag);
   const settings = props || {};
@@ -55,6 +58,8 @@ function h(tag, props, ...children) {
 }
 
 // Calls the server. options can be left out, or be like { method: 'POST', body: { ... } }.
+// Every page uses this to talk to the server. It sends and receives JSON.
+// When something fails, it throws an error with the server's message.
 async function api(path, options = {}) {
   const request = { method: 'GET', headers: {} };
   if (options.method) request.method = options.method;
@@ -63,6 +68,7 @@ async function api(path, options = {}) {
     request.body = JSON.stringify(options.body);
   }
   const res = await fetch(path, request);
+  // 401: not logged in any more, so go back to the login page.
   if (res.status === 401) {
     location.href = '/';
     throw new Error('Please log in.');
@@ -77,6 +83,7 @@ async function api(path, options = {}) {
   return data;
 }
 
+// The Log out button.
 async function logout() {
   await fetch('/api/logout', { method: 'POST' });
   location.href = '/';
@@ -106,7 +113,7 @@ async function startPage(allowedRoles) {
         h('button', { class: 'btn btn-sm btn-outline-light', type: 'button', onclick: logout }, 'Log out')))
   );
   refreshBell();
-  setInterval(refreshBell, 30000);
+  setInterval(refreshBell, 30000);  // check again every 30 seconds
   return user;
 }
 
@@ -119,12 +126,14 @@ async function refreshBell() {
   } catch { /* the bell is not worth an error message */ }
 }
 
+// A coloured label for a requisition status.
 function statusBadge(status) {
   const color = STATUS_CLASSES[status] || 'text-bg-light';
   const label = STATUS_LABELS[status] || status;
   return h('span', { class: `badge ${color}` }, label);
 }
 
+// Shows a quantity with at most 2 decimals, like 1,234.5.
 function qty(n) {
   return Number(n).toLocaleString('en-PH', { maximumFractionDigits: 2 });
 }
@@ -144,6 +153,7 @@ function todayLocal() {
   return `${year}-${month}-${day}`;
 }
 
+// Shows the message in the box. An empty message hides the box.
 function showError(box, message) {
   box.textContent = message;
   box.hidden = !message;
@@ -157,6 +167,7 @@ const SLIP_CLASSES = {
   acknowledged: 'text-bg-success',
   cancelled: 'text-bg-secondary',
 };
+// A coloured label for a slip status.
 function slipBadge(status) {
   const color = SLIP_CLASSES[status] || 'text-bg-light';
   const label = SLIP_LABELS[status] || status;

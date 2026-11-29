@@ -1,3 +1,5 @@
+// The item list page: search, add, edit, adjust a count and see the stock history.
+// A "modal" is a pop-up window.
 const rows = document.getElementById('rows');
 const search = document.getElementById('search');
 const empty = document.getElementById('empty');
@@ -12,10 +14,12 @@ const historyModal = new bootstrap.Modal(document.getElementById('history-modal'
 const historyRows = document.getElementById('history-rows');
 const historyError = document.getElementById('history-error');
 
+// A short way to find a part of the page by its id.
 function field(id) {
   return document.getElementById(id);
 }
 
+// The items from the server, and what the logged-in person may do.
 let items = [];
 let canEdit = false;
 let canAdjust = false;
@@ -23,6 +27,7 @@ let canHistory = false;
 let editingId = null;
 let adjustingId = null;
 
+// Draws the table. It runs again each time the search box changes.
 function render() {
   const text = search.value.trim().toLowerCase();
   rows.replaceChildren(); // empty the table, then add one row for each item that matches
@@ -70,6 +75,7 @@ function render() {
   empty.hidden = shownCount > 0;
 }
 
+// Opens the add or edit window. item is null when adding.
 function openForm(item) {
   const title = document.getElementById('modal-title');
   if (item) {
@@ -103,6 +109,7 @@ function openForm(item) {
   modal.show();
 }
 
+// Saves the add or edit window.
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
   showError(formError, '');
@@ -144,6 +151,7 @@ function openAdjust(item) {
   adjustModal.show();
 }
 
+// Sends the counted quantity to the server.
 adjustForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   showError(adjustError, '');
@@ -171,6 +179,7 @@ function signed(n) {
   return `${qty(n)}`;
 }
 
+// Opens the stock history window of one item.
 async function openHistory(item) {
   document.getElementById('history-code').textContent = item.Code;
   document.getElementById('history-description').textContent = item.Description;
@@ -212,6 +221,7 @@ async function openHistory(item) {
   }
 }
 
+// Gets the items from the server, then draws them.
 async function load() {
   let url = '/api/items';
   if (canEdit) url = '/api/items?all=1'; // editors also see inactive items
@@ -219,6 +229,7 @@ async function load() {
   render();
 }
 
+// Runs when the page opens.
 async function start() {
   const user = await startPage();
   canEdit = user.role === 'owner' || user.role === 'custodian';

@@ -1,9 +1,13 @@
+// The page of one purchase requisition (PR).
+// The purchaser prices it and makes the purchase order. The owner decides on it.
+// Each function builds one part of the page, and load() near the bottom puts them together.
 const content = document.getElementById('content');
 const errorBox = document.getElementById('error');
 const id = new URLSearchParams(location.search).get('id');
 let user;
 let flash = ''; // a short "Saved" line shown once after the page reloads
 
+// The details box.
 function info(pr) {
   // The purchaser cannot open RF pages, so the RF number is plain text for them.
   let rfCell = 'None';
@@ -142,6 +146,7 @@ function pricingForm(pr, suppliers) {
     }
   }
 
+  // Updates the totals while a price is typed.
   function whenPriceTyped() {
     showError(formError, '');
     recalc();
@@ -191,6 +196,7 @@ function pricingForm(pr, suppliers) {
     }
   });
 
+  // Checks the boxes, then sends the supplier and prices to the server.
   async function save() {
     showError(formError, '');
     showError(errorBox, '');
@@ -264,6 +270,7 @@ function pricingForm(pr, suppliers) {
 function decisionPanel(pr) {
   if (!pr.decisions || pr.decisions.length === 0) return null;
 
+  // Is this button allowed for this PR?
   function can(action) {
     return pr.decisions.includes(action);
   }
@@ -316,6 +323,7 @@ function decisionPanel(pr) {
     }
   }
 
+  // These three run when the owner presses a button.
   function approve() {
     let question = `Approve ${pr.PrNumber}? The total is PHP ${pesos(pr.TotalCentavos)}.`;
     if (overBudget) {
@@ -382,6 +390,7 @@ function budgetPanel(pr) {
   if (!b) return null;
   if (!b.budgetSet) return h('p', { class: 'hint mt-3' }, 'No material budget is set for this project, so nothing is checked.');
 
+  // One row of the budget table.
   function row(label, value) {
     return h('tr', null, h('td', null, label), h('td', { class: 'num' }, value));
   }
@@ -427,6 +436,7 @@ function poForm(pr) {
   const totalCell = h('th', { class: 'num' });
   const subtotal = pr.TotalCentavos;
 
+  // Shows the discount and total for the percent typed.
   function recalc() {
     const percent = toPercent(discount.value);
     if (percent === null) {
@@ -446,6 +456,7 @@ function poForm(pr) {
   });
 
   const button = h('button', { class: 'btn btn-ximon mt-3', type: 'button' }, 'Make purchase order');
+  // Checks the boxes, asks to confirm, then makes the purchase order.
   async function make() {
     showError(formError, '');
     showError(errorBox, '');
@@ -492,6 +503,7 @@ function poForm(pr) {
     button);
 }
 
+// Who changed what, and when.
 function historyTable(pr) {
   const body = h('tbody', null);
   for (const e of pr.history) {
@@ -515,6 +527,7 @@ function historyTable(pr) {
         body)));
 }
 
+// Gets the PR and builds the page. Which parts show depends on the role and status.
 async function load() {
   showError(errorBox, '');
   try {
@@ -555,6 +568,7 @@ async function load() {
   }
 }
 
+// Runs when the page opens.
 async function start() {
   user = await startPage(['purchaser', 'owner']);
   if (!id) {

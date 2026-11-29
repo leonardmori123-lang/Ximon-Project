@@ -7,6 +7,7 @@ const path = require('node:path');
 const bcrypt = require('bcryptjs');
 const db = require('../server/db');
 
+// One test account for each role.
 const SEED_USERS = [
   { username: 'owner1', fullName: 'Test Owner', role: 'owner' },
   { username: 'foreman1', fullName: 'Test Foreman', role: 'foreman' },
@@ -15,6 +16,7 @@ const SEED_USERS = [
   { username: 'verifier1', fullName: 'Test Delivery Verifier', role: 'verifier' },
 ];
 
+// Builds the database: runs the .sql files, then adds the test accounts.
 function setup(options) {
   // quiet: true means "do not print messages" (the tests use this)
   const quiet = Boolean(options && options.quiet);
@@ -31,6 +33,8 @@ function setup(options) {
     say(`Ran ${file}`);
   }
 
+  // Passwords are saved as a bcrypt hash, never as plain text.
+  // Accounts that already exist keep their old password.
   const hash = bcrypt.hashSync(seedPassword, 10);
   for (const user of SEED_USERS) {
     db.run(

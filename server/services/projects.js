@@ -26,6 +26,7 @@ function listProjects() {
   return list;
 }
 
+// Adds a project.
 function createProject(body) {
   const project = validateProjectInput(body, { creating: true });
   try {
@@ -58,6 +59,7 @@ function isForeignKeyError(err) {
   return Boolean(err && err.code === 'ERR_SQLITE_ERROR' && /FOREIGN KEY constraint failed/.test(err.message));
 }
 
+// Deletes a project. Refused when documents already use it.
 function deleteProject(id) {
   const project = db.get('SELECT Code FROM Project WHERE ProjectId = @id', { id });
   if (!project) throw new HttpError(404, 'Project not found.');

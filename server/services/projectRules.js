@@ -24,6 +24,7 @@ function validateProjectInput(body, options) {
   if (input.name !== null && input.name !== undefined) project.name = String(input.name).trim();
   if (!project.name || project.name.length > 200) throw new HttpError(400, 'Enter the project name, up to 200 characters.');
 
+  // The budget may be left out only when adding a project (then it is 0).
   const budget = input.materialBudgetCentavos;
   if (budget === undefined && creating) {
     project.materialBudgetCentavos = 0;

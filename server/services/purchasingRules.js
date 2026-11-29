@@ -39,6 +39,7 @@ function validateSupplierInput(body, options) {
   supplier.contactPerson = optionalText(input.contactPerson, 100, 'Contact person');
   supplier.phone = optionalText(input.phone, 40, 'Phone');
   supplier.email = optionalText(input.email, 100, 'Email');
+  // A simple check that it looks like name@site.com.
   if (supplier.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(supplier.email)) {
     throw new HttpError(400, 'Enter a valid email address, or leave it empty.');
   }

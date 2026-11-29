@@ -1,9 +1,12 @@
+// The page to file a requisition, or to revise a returned one.
 const linesBox = document.getElementById('lines');
 const errorBox = document.getElementById('error');
 const form = document.getElementById('rf-form');
+// "?id=5" in the address means we are revising requisition 5.
 const editId = new URLSearchParams(location.search).get('id');
 let items = [];
 
+// Makes one row: item, quantity and a Remove button.
 function lineRow(line = {}) {
   const select = h('select', { class: 'form-select', 'aria-label': 'Item' },
     h('option', { value: '' }, 'Choose an item'));
@@ -40,6 +43,7 @@ function lineRow(line = {}) {
   return row;
 }
 
+// Reads the whole form into one object, ready to send.
 function collect() {
   const lines = [];
   for (const row of linesBox.children) {
@@ -101,6 +105,7 @@ async function fillFormForRevision() {
   }
 }
 
+// Fills the project list, then shows one empty line, or the old requisition when revising.
 async function start() {
   await startPage(['foreman']);
   const projects = await api('/api/projects');

@@ -1,3 +1,5 @@
+// Item addresses (/api/items). Each route checks the role first,
+// then calls a function in services/ that does the real work.
 const express = require('express');
 const { ROLES, requireLogin, requireRole } = require('../auth');
 const { parseId } = require('../services/errors');
@@ -6,6 +8,7 @@ const { adjustStock } = require('../services/adjustments');
 const { getItemHistory } = require('../services/stockHistory');
 
 const router = express.Router();
+// Who may do what with items.
 const EDITORS = [ROLES.OWNER, ROLES.CUSTODIAN];
 const HISTORY_VIEWERS = [ROLES.OWNER, ROLES.CUSTODIAN, ROLES.PURCHASER];
 
@@ -15,10 +18,12 @@ router.get('/', requireLogin, (req, res) => {
   res.json(listItems({ includeInactive }));
 });
 
+// Add a new item.
 router.post('/', requireRole(...EDITORS), (req, res) => {
   res.status(201).json(createItem(req.body));
 });
 
+// Change an item. ":id" in the address is read from req.params.id.
 router.put('/:id', requireRole(...EDITORS), (req, res) => {
   res.json(updateItem(parseId(req.params.id), req.body));
 });

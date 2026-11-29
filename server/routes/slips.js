@@ -1,3 +1,5 @@
+// Issuance slip addresses (/api/slips). The real work is in services/issuance.js.
+// Order of use: prepare, release (custodian), then acknowledge (foreman confirms receipt).
 const express = require('express');
 const { ROLES, requireRole } = require('../auth');
 const { parseId } = require('../services/errors');
