@@ -25,35 +25,55 @@ const STATUS_CLASSES = {
 };
 
 // Builds an element without innerHTML, so text from the database can never run as code.
+// tag is the HTML tag, props are its settings (class, onclick, ...), children go inside it.
 function h(tag, props, ...children) {
   const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(props || {})) {
-    if (value === false || value == null) continue;
-    if (key === 'class') el.className = value;
-    else if (key.startsWith('on') && typeof value === 'function') el.addEventListener(key.slice(2), value);
-    else if (key in el) el[key] = value;
-    else el.setAttribute(key, value);
+  const settings = props || {};
+  for (const key of Object.keys(settings)) {
+    const value = settings[key];
+    if (value === false || value === null || value === undefined) continue;
+    if (key === 'class') {
+      el.className = value;
+    } else if (key.startsWith('on') && typeof value === 'function') {
+      el.addEventListener(key.slice(2), value); // for example, onclick listens for "click"
+    } else if (key in el) {
+      el[key] = value;
+    } else {
+      el.setAttribute(key, value);
+    }
   }
+  // A child can also be a list of elements. flat() opens those lists into one list.
   for (const child of children.flat()) {
-    if (child == null || child === false) continue;
-    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    if (child === null || child === undefined || child === false) continue;
+    if (child instanceof Node) {
+      el.append(child);
+    } else {
+      el.append(document.createTextNode(String(child)));
+    }
   }
   return el;
 }
 
-async function api(path, { method = 'GET', body } = {}) {
-  const res = await fetch(path, {
-    method,
-    headers: body ? { 'Content-Type': 'application/json' } : {},
-    body: body ? JSON.stringify(body) : undefined,
-  });
+// Calls the server. options can be left out, or be like { method: 'POST', body: { ... } }.
+async function api(path, options = {}) {
+  const request = { method: 'GET', headers: {} };
+  if (options.method) request.method = options.method;
+  if (options.body) {
+    request.headers['Content-Type'] = 'application/json';
+    request.body = JSON.stringify(options.body);
+  }
+  const res = await fetch(path, request);
   if (res.status === 401) {
     location.href = '/';
     throw new Error('Please log in.');
   }
   let data = null;
   try { data = await res.json(); } catch { /* no body */ }
-  if (!res.ok) throw new Error((data && data.error) || 'Something went wrong.');
+  if (!res.ok) {
+    let message = 'Something went wrong.';
+    if (data && data.error) message = data.error;
+    throw new Error(message);
+  }
   return data;
 }
 
@@ -93,28 +113,35 @@ async function startPage(allowedRoles) {
 // Asks the server how many notifications are unread and shows that number in the top bar.
 async function refreshBell() {
   try {
-    const { unread } = await api('/api/notifications/count');
-    bellBadge.textContent = unread;
-    bellBadge.hidden = unread === 0;
+    const data = await api('/api/notifications/count');
+    bellBadge.textContent = data.unread;
+    bellBadge.hidden = data.unread === 0;
   } catch { /* the bell is not worth an error message */ }
 }
 
 function statusBadge(status) {
-  return h('span', { class: `badge ${STATUS_CLASSES[status] || 'text-bg-light'}` }, STATUS_LABELS[status] || status);
+  const color = STATUS_CLASSES[status] || 'text-bg-light';
+  const label = STATUS_LABELS[status] || status;
+  return h('span', { class: `badge ${color}` }, label);
 }
 
 function qty(n) {
   return Number(n).toLocaleString('en-PH', { maximumFractionDigits: 2 });
 }
 
+// Makes the first letter a capital: "urgent" becomes "Urgent".
 function sentence(text) {
-  return text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
+  if (!text) return '';
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+// Today's date on this device, written like 2026-11-29.
 function todayLocal() {
   const d = new Date();
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0'); // months start at 0
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 }
 
 function showError(box, message) {
@@ -131,5 +158,7 @@ const SLIP_CLASSES = {
   cancelled: 'text-bg-secondary',
 };
 function slipBadge(status) {
-  return h('span', { class: `badge ${SLIP_CLASSES[status] || 'text-bg-light'}` }, SLIP_LABELS[status] || status);
+  const color = SLIP_CLASSES[status] || 'text-bg-light';
+  const label = SLIP_LABELS[status] || status;
+  return h('span', { class: `badge ${color}` }, label);
 }

@@ -25,7 +25,8 @@ router.put('/suppliers/:id', requireRole(ROLES.PURCHASER), (req, res) => {
 router.put('/suppliers/:id/prices/:itemId', requireRole(ROLES.PURCHASER), (req, res) => {
   const supplierId = parseId(req.params.id);
   const itemId = parseId(req.params.itemId, 'Bad item id.');
-  res.json(purchasing.saveSupplierPrice(supplierId, itemId, (req.body || {}).unitPriceCentavos));
+  const body = req.body || {};
+  res.json(purchasing.saveSupplierPrice(supplierId, itemId, body.unitPriceCentavos));
 });
 
 // Purchase requisitions: the purchaser prices them, the owner reads them and decides.

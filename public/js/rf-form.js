@@ -6,16 +6,26 @@ let items = [];
 
 function lineRow(line = {}) {
   const select = h('select', { class: 'form-select', 'aria-label': 'Item' },
-    h('option', { value: '' }, 'Choose an item'),
-    ...items.map((i) => h('option', { value: String(i.ItemId), selected: i.ItemId === line.itemId },
-      `${i.Code}, ${i.Description} (${i.Unit})`)));
+    h('option', { value: '' }, 'Choose an item'));
+  for (const i of items) {
+    select.append(h('option', { value: String(i.ItemId), selected: i.ItemId === line.itemId },
+      `${i.Code}, ${i.Description} (${i.Unit})`));
+  }
+
+  // A new line starts empty. A line being revised starts with its old quantity.
+  let startQuantity = '';
+  if (line.quantity !== undefined && line.quantity !== null) startQuantity = line.quantity;
   const quantity = h('input', { class: 'form-control', type: 'number', min: '0.01', step: 'any',
-    'aria-label': 'Quantity', value: line.quantity ?? '' });
+    'aria-label': 'Quantity', value: startQuantity });
+
   const unit = h('span', { class: 'input-group-text', style: 'min-width: 3.5rem;' });
-  const showUnit = () => {
-    const item = items.find((i) => String(i.ItemId) === select.value);
-    unit.textContent = item ? item.Unit : '';
-  };
+  // Shows the unit of the chosen item next to the quantity box.
+  function showUnit() {
+    unit.textContent = '';
+    for (const i of items) {
+      if (String(i.ItemId) === select.value) unit.textContent = i.Unit;
+    }
+  }
   select.addEventListener('change', showUnit);
   showUnit();
   const row = h('div', { class: 'row g-2 mb-2 line-row' },
@@ -31,14 +41,17 @@ function lineRow(line = {}) {
 }
 
 function collect() {
+  const lines = [];
+  for (const row of linesBox.children) {
+    if (!row.select.value && !row.quantity.value) continue; // skip a row left completely empty
+    lines.push({ itemId: Number(row.select.value), quantity: Number(row.quantity.value) });
+  }
   return {
     projectId: Number(document.getElementById('project').value),
     dateNeeded: document.getElementById('date-needed').value,
     urgency: document.getElementById('urgency').value,
     purpose: document.getElementById('purpose').value,
-    lines: [...linesBox.children]
-      .filter((row) => row.select.value || row.quantity.value)
-      .map((row) => ({ itemId: Number(row.select.value), quantity: Number(row.quantity.value) })),
+    lines: lines,
   };
 }
 
@@ -46,9 +59,17 @@ form.addEventListener('submit', async (event) => {
   event.preventDefault();
   showError(errorBox, '');
   try {
-    const result = await api(editId ? `/api/requisitions/${editId}` : '/api/requisitions',
-      { method: editId ? 'PUT' : 'POST', body: collect() });
-    location.href = `/requisition.html?id=${editId || result.id}`;
+    // Revising changes the old requisition (PUT). Otherwise a new one is made (POST).
+    let url = '/api/requisitions';
+    let method = 'POST';
+    if (editId) {
+      url = `/api/requisitions/${editId}`;
+      method = 'PUT';
+    }
+    const result = await api(url, { method: method, body: collect() });
+    let rfId = editId;
+    if (!rfId) rfId = result.id;
+    location.href = `/requisition.html?id=${rfId}`;
   } catch (err) {
     showError(errorBox, err.message);
   }
@@ -69,7 +90,10 @@ async function fillFormForRevision() {
     document.getElementById('date-needed').value = rf.DateNeeded;
     document.getElementById('urgency').value = rf.Urgency;
     document.getElementById('purpose').value = rf.Purpose;
-    linesBox.replaceChildren(...rf.lines.map((l) => lineRow({ itemId: l.ItemId, quantity: l.Quantity })));
+    linesBox.replaceChildren();
+    for (const l of rf.lines) {
+      linesBox.append(lineRow({ itemId: l.ItemId, quantity: l.Quantity }));
+    }
     if (rf.DateNeeded < todayLocal()) showError(errorBox, 'The old date needed has passed. Choose a new date.');
   } catch (err) {
     form.hidden = true;
@@ -79,10 +103,14 @@ async function fillFormForRevision() {
 
 async function start() {
   await startPage(['foreman']);
-  const [projects, itemList] = await Promise.all([api('/api/projects'), api('/api/items')]);
-  items = itemList;
-  document.getElementById('project').replaceChildren(
-    ...projects.map((p) => h('option', { value: String(p.ProjectId) }, `${p.Code}, ${p.Name}`)));
+  const projects = await api('/api/projects');
+  items = await api('/api/items');
+
+  const projectSelect = document.getElementById('project');
+  projectSelect.replaceChildren();
+  for (const p of projects) {
+    projectSelect.append(h('option', { value: String(p.ProjectId) }, `${p.Code}, ${p.Name}`));
+  }
   document.getElementById('date-needed').min = todayLocal();
   document.getElementById('add-line').addEventListener('click', () => linesBox.append(lineRow()));
 

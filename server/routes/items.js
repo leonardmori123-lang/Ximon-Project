@@ -30,8 +30,9 @@ router.get('/:id/history', requireRole(...HISTORY_VIEWERS), (req, res) => {
 
 // The custodian fixes a wrong count. Body: { counted, reason }.
 router.post('/:id/adjust', requireRole(ROLES.CUSTODIAN), (req, res) => {
-  const { counted, reason } = req.body || {};
-  res.json(adjustStock({ itemId: parseId(req.params.id), counted, reason, userId: req.session.user.id }));
+  const body = req.body || {};
+  const itemId = parseId(req.params.id);
+  res.json(adjustStock({ itemId: itemId, counted: body.counted, reason: body.reason, userId: req.session.user.id }));
 });
 
 module.exports = router;

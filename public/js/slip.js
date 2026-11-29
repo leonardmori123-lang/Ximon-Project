@@ -4,8 +4,13 @@ const id = new URLSearchParams(location.search).get('id');
 let user;
 
 function info(s) {
+  // The custodian cannot open requisition pages, so he gets the number as plain text.
+  let requisition = s.RfNumber;
+  if (user.role !== 'custodian') {
+    requisition = h('a', { href: `/requisition.html?id=${s.RequisitionId}` }, s.RfNumber);
+  }
   const pairs = [
-    ['Requisition', user.role === 'custodian' ? s.RfNumber : h('a', { href: `/requisition.html?id=${s.RequisitionId}` }, s.RfNumber)],
+    ['Requisition', requisition],
     ['Project', `${s.ProjectCode}, ${s.ProjectName}`],
     ['Requested by', s.RequestedByName],
     ['Purpose', s.Purpose],
@@ -14,27 +19,43 @@ function info(s) {
   if (s.ReleasedAt) pairs.push(['Released', `${s.ReleasedAt} by ${s.ReleasedByName}`]);
   if (s.AcknowledgedAt) pairs.push(['Received', `${s.AcknowledgedAt} by ${s.AcknowledgedByName}`]);
   if (s.Remarks) pairs.push(['Remarks', s.Remarks]);
-  return h('dl', { class: 'info-grid' }, pairs.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)]));
+  const box = h('dl', { class: 'info-grid' });
+  for (const pair of pairs) {
+    const label = pair[0];
+    const value = pair[1];
+    box.append(h('dt', null, label), h('dd', null, value));
+  }
+  return box;
 }
 
 function linesTable(s) {
+  const body = h('tbody', null);
+  for (const l of s.lines) {
+    body.append(h('tr', null,
+      h('td', null, l.Code), h('td', null, l.Description), h('td', null, l.Unit), h('td', { class: 'num' }, qty(l.Quantity))));
+  }
   return h('div', { class: 'panel table-responsive mt-4' },
     h('table', { class: 'table mb-0' },
       h('thead', null, h('tr', null, h('th', null, 'Code'), h('th', null, 'Description'), h('th', null, 'Unit'), h('th', { class: 'num' }, 'Quantity'))),
-      h('tbody', null, s.lines.map((l) => h('tr', null,
-        h('td', null, l.Code), h('td', null, l.Description), h('td', null, l.Unit), h('td', { class: 'num' }, qty(l.Quantity)))))));
+      body));
 }
 
 function historyTable(s) {
+  const body = h('tbody', null);
+  for (const e of s.history) {
+    let change = 'Prepared'; // the first entry has no earlier status
+    if (e.FromStatus) change = `${SLIP_LABELS[e.FromStatus]} to ${SLIP_LABELS[e.ToStatus]}`;
+    body.append(h('tr', null,
+      h('td', null, e.ChangedAt), h('td', null, e.ChangedByName),
+      h('td', null, change),
+      h('td', null, e.Reason || '')));
+  }
   return h('div', null,
     h('h2', { class: 'h6 mt-4' }, 'History'),
     h('div', { class: 'panel table-responsive' },
       h('table', { class: 'table mb-0' },
         h('thead', null, h('tr', null, h('th', null, 'When'), h('th', null, 'Who'), h('th', null, 'Change'), h('th', null, 'Remarks'))),
-        h('tbody', null, s.history.map((e) => h('tr', null,
-          h('td', null, e.ChangedAt), h('td', null, e.ChangedByName),
-          h('td', null, e.FromStatus ? `${SLIP_LABELS[e.FromStatus]} to ${SLIP_LABELS[e.ToStatus]}` : `Prepared`),
-          h('td', null, e.Reason || '')))))));
+        body)));
 }
 
 async function act(path, body, confirmText) {
@@ -79,13 +100,17 @@ async function load() {
   showError(errorBox, '');
   try {
     const s = await api(`/api/slips/${encodeURIComponent(id)}`);
-    content.replaceChildren(...[
+    const blocks = [
       h('div', { class: 'd-flex align-items-center gap-3 mb-3' }, h('h1', { class: 'h5 mb-0' }, s.SlipNumber), slipBadge(s.Status)),
       h('div', { class: 'panel p-3' }, info(s)),
       linesTable(s),
-      actions(s),
+      actions(s), // null when this person has nothing to do on this slip
       historyTable(s),
-    ].filter(Boolean));
+    ];
+    content.replaceChildren();
+    for (const block of blocks) {
+      if (block) content.append(block); // skip null, or the page would print the word "null"
+    }
   } catch (err) {
     content.replaceChildren();
     showError(errorBox, err.message);
@@ -94,7 +119,10 @@ async function load() {
 
 async function start() {
   user = await startPage(['owner', 'custodian', 'foreman']);
-  if (!id) { showError(errorBox, 'No slip chosen.'); return; }
+  if (!id) {
+    showError(errorBox, 'No slip chosen.');
+    return;
+  }
   await load();
 }
 

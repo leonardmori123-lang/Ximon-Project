@@ -6,8 +6,21 @@ const id = params.get('id');
 let isVerifier = false;
 
 function info(po) {
-  const supplierDetails = [po.SupplierContact, po.SupplierPhone, po.SupplierEmail, po.SupplierAddress].filter(Boolean).join(', ');
-  const prCell = !po.PrNumber ? 'None' : isVerifier ? po.PrNumber : h('a', { href: `/pr.html?id=${po.PurchaseRequisitionId}` }, po.PrNumber);
+  // Join the supplier details that were filled in, with commas.
+  const details = [];
+  for (const detail of [po.SupplierContact, po.SupplierPhone, po.SupplierEmail, po.SupplierAddress]) {
+    if (detail) details.push(detail);
+  }
+  const supplierDetails = details.join(', ');
+
+  let prCell = 'None';
+  if (po.PrNumber) {
+    if (isVerifier) {
+      prCell = po.PrNumber; // plain text, because the verifier cannot open it
+    } else {
+      prCell = h('a', { href: `/pr.html?id=${po.PurchaseRequisitionId}` }, po.PrNumber);
+    }
+  }
   const pairs = [
     ['Purchase requisition', prCell],
     ['Supplier', po.SupplierName],
@@ -18,59 +31,109 @@ function info(po) {
     ['Delivery point', po.DeliveryPoint || 'Not set'],
     ['Made by', `${po.CreatedByName}, ${po.CreatedAt}`],
   ];
-  return h('dl', { class: 'info-grid' }, pairs.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)]));
+  const box = h('dl', { class: 'info-grid' });
+  for (const pair of pairs) {
+    const label = pair[0];
+    const value = pair[1];
+    box.append(h('dt', null, label), h('dd', null, value));
+  }
+  return box;
 }
 
 // The lines, then the totals laid out like the client's PO: subtotal, discount, other discounts, shipping, total.
 function linesTable(po) {
-  const totalRow = (label, value, bold) => h('tr', null,
-    h(bold ? 'th' : 'td', { colSpan: 6, class: 'text-end' }, label),
-    h(bold ? 'th' : 'td', { class: 'num' }, value));
+  // One of the total rows under the lines. The last one is bold.
+  function totalRow(label, value, bold) {
+    let tag = 'td';
+    if (bold) tag = 'th';
+    return h('tr', null,
+      h(tag, { colSpan: 6, class: 'text-end' }, label),
+      h(tag, { class: 'num' }, value));
+  }
+
+  // The verifier sees the quantities only, so the money columns are added for the others.
+  const headRow = h('tr', null,
+    h('th', null, 'Code'), h('th', null, 'Description'), h('th', null, 'Unit'),
+    h('th', { class: 'num' }, 'Ordered'), h('th', { class: 'num' }, 'Received'));
+  if (!isVerifier) {
+    headRow.append(h('th', { class: 'num' }, 'Unit price (PHP)'), h('th', { class: 'num' }, 'Line total (PHP)'));
+  }
+
+  const body = h('tbody', null);
+  for (const l of po.lines) {
+    const row = h('tr', null,
+      h('td', { class: 'text-nowrap' }, l.Code), h('td', null, l.Description), h('td', null, l.Unit),
+      h('td', { class: 'num' }, qty(l.Quantity)), h('td', { class: 'num' }, qty(l.QtyReceived)));
+    if (!isVerifier) {
+      row.append(h('td', { class: 'num' }, pesos(l.UnitPriceCentavos)), h('td', { class: 'num' }, pesos(l.LineTotalCentavos)));
+    }
+    body.append(row);
+  }
+
+  if (!isVerifier) {
+    body.append(
+      totalRow('Subtotal', pesos(po.SubtotalCentavos)),
+      totalRow(`Less: ${qty(po.DiscountPercent)}% discount`, pesosOrDash(po.DiscountCentavos)),
+      totalRow('Other discounts', pesosOrDash(po.OtherDiscountCentavos)),
+      totalRow('Shipping', pesosOrDash(po.ShippingCentavos)),
+      totalRow('Total', pesos(po.TotalCentavos), true));
+  }
+
   return h('div', { class: 'panel table-responsive mt-4' },
     h('table', { class: 'table mb-0' },
-      h('thead', null, h('tr', null,
-        h('th', null, 'Code'), h('th', null, 'Description'), h('th', null, 'Unit'),
-        h('th', { class: 'num' }, 'Ordered'), h('th', { class: 'num' }, 'Received'),
-        isVerifier ? null : h('th', { class: 'num' }, 'Unit price (PHP)'),
-        isVerifier ? null : h('th', { class: 'num' }, 'Line total (PHP)'))),
-      h('tbody', null,
-        po.lines.map((l) => h('tr', null,
-          h('td', { class: 'text-nowrap' }, l.Code), h('td', null, l.Description), h('td', null, l.Unit),
-          h('td', { class: 'num' }, qty(l.Quantity)), h('td', { class: 'num' }, qty(l.QtyReceived)),
-          isVerifier ? null : h('td', { class: 'num' }, pesos(l.UnitPriceCentavos)),
-          isVerifier ? null : h('td', { class: 'num' }, pesos(l.LineTotalCentavos)))),
-        isVerifier ? null : totalRow('Subtotal', pesos(po.SubtotalCentavos)),
-        isVerifier ? null : totalRow(`Less: ${qty(po.DiscountPercent)}% discount`, pesosOrDash(po.DiscountCentavos)),
-        isVerifier ? null : totalRow('Other discounts', pesosOrDash(po.OtherDiscountCentavos)),
-        isVerifier ? null : totalRow('Shipping', pesosOrDash(po.ShippingCentavos)),
-        isVerifier ? null : totalRow('Total', pesos(po.TotalCentavos), true))));
+      h('thead', null, headRow),
+      body));
 }
 
 function historyTable(po) {
+  const body = h('tbody', null);
+  for (const e of po.history) {
+    let change;
+    if (e.FromStatus) {
+      change = `${PO_LABELS[e.FromStatus]} to ${PO_LABELS[e.ToStatus]}`;
+    } else {
+      change = `Made as ${PO_LABELS[e.ToStatus].toLowerCase()}`;
+    }
+    body.append(h('tr', null,
+      h('td', null, e.ChangedAt),
+      h('td', null, e.ChangedByName),
+      h('td', null, change)));
+  }
   return h('div', null,
     h('h2', { class: 'h6 mt-4' }, 'History'),
     h('div', { class: 'panel table-responsive' },
       h('table', { class: 'table mb-0' },
         h('thead', null, h('tr', null, h('th', null, 'When'), h('th', null, 'Who'), h('th', null, 'Change'))),
-        h('tbody', null, po.history.map((e) => h('tr', null,
-          h('td', null, e.ChangedAt),
-          h('td', null, e.ChangedByName),
-          h('td', null, e.FromStatus ? `${PO_LABELS[e.FromStatus]} to ${PO_LABELS[e.ToStatus]}` : `Made as ${PO_LABELS[e.ToStatus].toLowerCase()}`)))))));
+        body)));
 }
 
 async function load() {
   showError(errorBox, '');
   try {
     const po = await api(`/api/purchasing/pos/${encodeURIComponent(id)}`);
-    content.replaceChildren(...[
-      h('div', { class: 'd-flex flex-wrap align-items-center gap-3 mb-3' },
-        h('h1', { class: 'h5 mb-0' }, po.PoNumber), poBadge(po.Status),
-        isVerifier ? null : h('a', { class: 'btn btn-outline-secondary btn-sm', href: `/po-print.html?id=${po.PurchaseOrderId}` }, 'Print view')),
-      params.get('new') ? h('p', { class: 'status-ok', role: 'status' }, 'Purchase order made. Open the print view to print it.') : null,
+    const header = h('div', { class: 'd-flex flex-wrap align-items-center gap-3 mb-3' },
+      h('h1', { class: 'h5 mb-0' }, po.PoNumber), poBadge(po.Status));
+    if (!isVerifier) {
+      header.append(h('a', { class: 'btn btn-outline-secondary btn-sm', href: `/po-print.html?id=${po.PurchaseOrderId}` }, 'Print view'));
+    }
+
+    // Shown only right after the purchase order was made.
+    let madeMessage = null;
+    if (params.get('new')) {
+      madeMessage = h('p', { class: 'status-ok', role: 'status' }, 'Purchase order made. Open the print view to print it.');
+    }
+
+    const blocks = [
+      header,
+      madeMessage,
       h('div', { class: 'panel p-3' }, info(po)),
       linesTable(po),
       historyTable(po),
-    ].filter(Boolean));
+    ];
+    content.replaceChildren();
+    for (const block of blocks) {
+      if (block) content.append(block); // skip null, or the page would print the word "null"
+    }
   } catch (err) {
     content.replaceChildren();
     showError(errorBox, err.message);
@@ -80,7 +143,10 @@ async function load() {
 async function start() {
   const user = await startPage(['purchaser', 'owner', 'verifier']);
   isVerifier = user.role === 'verifier';
-  if (!id) { showError(errorBox, 'No purchase order chosen.'); return; }
+  if (!id) {
+    showError(errorBox, 'No purchase order chosen.');
+    return;
+  }
   await load();
 }
 

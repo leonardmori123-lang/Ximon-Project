@@ -4,7 +4,10 @@ const errorBox = document.getElementById('error');
 const form = document.getElementById('project-form');
 const formError = document.getElementById('form-error');
 const modal = new bootstrap.Modal(document.getElementById('project-modal'));
-const field = (id) => document.getElementById(id);
+
+function field(id) {
+  return document.getElementById(id);
+}
 
 let editingId = null;
 let editingCode = '';
@@ -16,29 +19,55 @@ function leftCell(p) {
 }
 
 function render(projects) {
-  rows.replaceChildren(...projects.map((p) => h('tr', { class: p.Status === 'active' ? '' : 'text-muted' },
-    h('td', null, h('strong', null, p.Code)),
-    h('td', null, p.Name),
-    h('td', null, p.Status === 'active'
-      ? h('span', { class: 'badge text-bg-success' }, 'Active')
-      : h('span', { class: 'badge text-bg-secondary' }, 'Closed')),
-    p.MaterialBudgetCentavos > 0 ? h('td', { class: 'num' }, pesos(p.MaterialBudgetCentavos)) : h('td', { class: 'num text-muted' }, 'Not set'),
-    h('td', { class: 'num' }, pesos(p.PromisedCentavos)),
-    leftCell(p),
-    h('td', { class: 'text-end' },
-      h('button', { class: 'btn btn-sm btn-outline-secondary', type: 'button', onclick: () => openForm(p) }, 'Edit')))));
+  rows.replaceChildren(); // empty the table, then add one row for each project
+  for (const p of projects) {
+    // A closed project is shown in grey.
+    let rowClass = 'text-muted';
+    let status = h('span', { class: 'badge text-bg-secondary' }, 'Closed');
+    if (p.Status === 'active') {
+      rowClass = '';
+      status = h('span', { class: 'badge text-bg-success' }, 'Active');
+    }
+
+    let budgetCell = h('td', { class: 'num text-muted' }, 'Not set');
+    if (p.MaterialBudgetCentavos > 0) budgetCell = h('td', { class: 'num' }, pesos(p.MaterialBudgetCentavos));
+
+    rows.append(h('tr', { class: rowClass },
+      h('td', null, h('strong', null, p.Code)),
+      h('td', null, p.Name),
+      h('td', null, status),
+      budgetCell,
+      h('td', { class: 'num' }, pesos(p.PromisedCentavos)),
+      leftCell(p),
+      h('td', { class: 'text-end' },
+        h('button', { class: 'btn btn-sm btn-outline-secondary', type: 'button', onclick: () => openForm(p) }, 'Edit'))));
+  }
   empty.hidden = projects.length > 0;
 }
 
 function openForm(project) {
-  editingId = project ? project.ProjectId : null;
-  editingCode = project ? project.Code : '';
-  document.getElementById('modal-title').textContent = project ? `Edit ${project.Code}` : 'Add project';
-  field('f-code').value = project ? project.Code : '';
+  const title = document.getElementById('modal-title');
+  if (project) {
+    // Editing: fill the form with the saved values.
+    editingId = project.ProjectId;
+    editingCode = project.Code;
+    title.textContent = `Edit ${project.Code}`;
+    field('f-code').value = project.Code;
+    field('f-name').value = project.Name;
+    field('f-budget').value = '';
+    if (project.MaterialBudgetCentavos > 0) field('f-budget').value = pesosPlain(project.MaterialBudgetCentavos);
+    field('f-status').value = project.Status;
+  } else {
+    // Adding: start with an empty form.
+    editingId = null;
+    editingCode = '';
+    title.textContent = 'Add project';
+    field('f-code').value = '';
+    field('f-name').value = '';
+    field('f-budget').value = '';
+    field('f-status').value = 'active';
+  }
   field('f-code').disabled = Boolean(project); // the code never changes once documents use it
-  field('f-name').value = project ? project.Name : '';
-  field('f-budget').value = project && project.MaterialBudgetCentavos > 0 ? pesosPlain(project.MaterialBudgetCentavos) : '';
-  field('f-status').value = project ? project.Status : 'active';
   field('status-wrap').hidden = !project;
   field('delete').hidden = !project;
   showError(formError, '');
@@ -49,12 +78,23 @@ form.addEventListener('submit', async (event) => {
   event.preventDefault();
   showError(formError, '');
   const budget = toBudgetCentavos(field('f-budget').value);
-  if (budget === null) { showError(formError, 'Enter the material budget in pesos with at most 2 decimals, or leave it empty.'); return; }
+  if (budget === null) {
+    showError(formError, 'Enter the material budget in pesos with at most 2 decimals, or leave it empty.');
+    return;
+  }
+  // Editing can change the status. Adding sets the code.
   const body = { name: field('f-name').value, materialBudgetCentavos: budget };
-  if (editingId) body.status = field('f-status').value;
-  else body.code = field('f-code').value;
+  let url = '/api/projects';
+  let method = 'POST';
+  if (editingId) {
+    body.status = field('f-status').value;
+    url = `/api/projects/${editingId}`;
+    method = 'PUT';
+  } else {
+    body.code = field('f-code').value;
+  }
   try {
-    await api(editingId ? `/api/projects/${editingId}` : '/api/projects', { method: editingId ? 'PUT' : 'POST', body });
+    await api(url, { method: method, body: body });
     modal.hide();
     await load();
   } catch (err) {
@@ -82,7 +122,8 @@ async function deleteProject() {
 async function load() {
   showError(errorBox, '');
   try {
-    render(await api('/api/projects/all'));
+    const projects = await api('/api/projects/all');
+    render(projects);
   } catch (err) {
     showError(errorBox, err.message);
   }

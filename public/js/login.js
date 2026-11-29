@@ -2,7 +2,11 @@ const form = document.getElementById('login-form');
 const errorBox = document.getElementById('error');
 
 // Already logged in? Go straight to the app.
-fetch('/api/me').then((res) => { if (res.ok) location.href = '/app.html'; });
+async function goToAppIfLoggedIn() {
+  const res = await fetch('/api/me');
+  if (res.ok) location.href = '/app.html';
+}
+goToAppIfLoggedIn();
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();

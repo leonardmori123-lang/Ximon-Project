@@ -27,16 +27,19 @@ router.post('/:id/approve', requireRole(ROLES.OWNER), (req, res) => {
 });
 
 router.post('/:id/return', requireRole(ROLES.OWNER), (req, res) => {
-  res.json(rf.returnRequisition(req.session.user, parseId(req.params.id), (req.body || {}).reason));
+  const body = req.body || {};
+  res.json(rf.returnRequisition(req.session.user, parseId(req.params.id), body.reason));
 });
 
 router.post('/:id/cancel', requireRole(ROLES.FOREMAN), (req, res) => {
-  res.json(rf.cancelRequisition(req.session.user, parseId(req.params.id), (req.body || {}).reason));
+  const body = req.body || {};
+  res.json(rf.cancelRequisition(req.session.user, parseId(req.params.id), body.reason));
 });
 
 // The owner cancels an approved requisition; what was reserved for it is released.
 router.post('/:id/cancel-approved', requireRole(ROLES.OWNER), (req, res) => {
-  res.json(rf.cancelApprovedRequisition(req.session.user, parseId(req.params.id), (req.body || {}).reason));
+  const body = req.body || {};
+  res.json(rf.cancelApprovedRequisition(req.session.user, parseId(req.params.id), body.reason));
 });
 
 module.exports = router;

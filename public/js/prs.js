@@ -7,16 +7,31 @@ async function load() {
   showError(errorBox, '');
   const status = statusSelect.value;
   try {
-    const list = await api(status ? `/api/purchasing/prs?status=${encodeURIComponent(status)}` : '/api/purchasing/prs');
-    rows.replaceChildren(...list.map((p) => h('tr', null,
-      h('td', null, h('a', { href: `/pr.html?id=${p.PurchaseRequisitionId}` }, p.PrNumber)),
-      h('td', null, p.RfNumber || '', p.RfStatus === 'cancelled' ? h('span', { class: 'badge text-bg-secondary ms-1' }, 'RF cancelled') : null),
-      h('td', null, p.ProjectCode),
-      h('td', null, p.SupplierName || ''),
-      h('td', { class: 'num' }, `${p.PricedCount} of ${p.LineCount}`),
-      h('td', { class: 'num' }, p.TotalCentavos == null ? '' : pesos(p.TotalCentavos)),
-      h('td', null, prBadge(p.Status), p.OverBudget ? h('span', { class: 'badge text-bg-danger ms-1' }, 'Over budget') : null),
-      h('td', null, p.CreatedAt))));
+    let url = '/api/purchasing/prs';
+    if (status) url = `/api/purchasing/prs?status=${encodeURIComponent(status)}`;
+    const list = await api(url);
+
+    rows.replaceChildren(); // empty the table, then add one row for each purchase requisition
+    for (const p of list) {
+      const rfCell = h('td', null, p.RfNumber || '');
+      if (p.RfStatus === 'cancelled') rfCell.append(h('span', { class: 'badge text-bg-secondary ms-1' }, 'RF cancelled'));
+
+      let total = ''; // there is no total until it is priced
+      if (p.TotalCentavos != null) total = pesos(p.TotalCentavos);
+
+      const statusCell = h('td', null, prBadge(p.Status));
+      if (p.OverBudget) statusCell.append(h('span', { class: 'badge text-bg-danger ms-1' }, 'Over budget'));
+
+      rows.append(h('tr', null,
+        h('td', null, h('a', { href: `/pr.html?id=${p.PurchaseRequisitionId}` }, p.PrNumber)),
+        rfCell,
+        h('td', null, p.ProjectCode),
+        h('td', null, p.SupplierName || ''),
+        h('td', { class: 'num' }, `${p.PricedCount} of ${p.LineCount}`),
+        h('td', { class: 'num' }, total),
+        statusCell,
+        h('td', null, p.CreatedAt)));
+    }
     empty.hidden = list.length > 0;
   } catch (err) {
     showError(errorBox, err.message);
@@ -26,12 +41,23 @@ async function load() {
 async function start() {
   const user = await startPage(['purchaser', 'owner']);
   const isOwner = user.role === 'owner';
-  document.getElementById('title').textContent = isOwner ? 'Purchase requisitions to approve' : 'Purchase requisitions';
+  const title = document.getElementById('title');
+  if (isOwner) {
+    title.textContent = 'Purchase requisitions to approve';
+  } else {
+    title.textContent = 'Purchase requisitions';
+  }
 
-  statusSelect.replaceChildren(
-    h('option', { value: '' }, 'All statuses'),
-    ...Object.entries(PR_LABELS).map(([value, label]) => h('option', { value }, label)));
-  statusSelect.value = isOwner ? 'pending' : '';
+  statusSelect.replaceChildren(h('option', { value: '' }, 'All statuses'));
+  for (const status of Object.keys(PR_LABELS)) {
+    statusSelect.append(h('option', { value: status }, PR_LABELS[status]));
+  }
+  // The owner starts with the ones waiting for a decision.
+  if (isOwner) {
+    statusSelect.value = 'pending';
+  } else {
+    statusSelect.value = '';
+  }
   statusSelect.addEventListener('change', load);
   await load();
 }

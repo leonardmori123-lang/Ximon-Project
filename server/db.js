@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 let DatabaseSync;
 try {
-  ({ DatabaseSync } = require('node:sqlite'));
+  DatabaseSync = require('node:sqlite').DatabaseSync;
 } catch {
   throw new Error(`This app needs Node.js 22.13 or newer (you have ${process.version}). Install the current LTS from nodejs.org.`);
 }
@@ -41,13 +41,27 @@ function clean(params = {}) {
 
 // Always pass values as named parameters (@name), never by joining text into the SQL,
 // so SQL injection cannot happen. Only pass the parameters the SQL actually uses.
-function all(sql, params) { return open().prepare(sql).all(clean(params)); }   // many rows
-function get(sql, params) { return open().prepare(sql).get(clean(params)); }   // one row, or undefined
-function run(sql, params) {                                                      // INSERT / UPDATE / DELETE
+
+// Many rows.
+function all(sql, params) {
+  return open().prepare(sql).all(clean(params));
+}
+
+// One row, or undefined.
+function get(sql, params) {
+  return open().prepare(sql).get(clean(params));
+}
+
+// INSERT / UPDATE / DELETE.
+function run(sql, params) {
   const result = open().prepare(sql).run(clean(params));
   return { changes: Number(result.changes), lastId: Number(result.lastInsertRowid) };
 }
-function exec(sql) { open().exec(sql); }                                         // several statements, no values
+
+// Several statements, no values.
+function exec(sql) {
+  open().exec(sql);
+}
 
 // Runs several statements as one all-or-nothing unit (stock changes, document numbers).
 // SQLite lets only one write transaction run at a time, and this server handles one request

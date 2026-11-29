@@ -500,8 +500,14 @@ function listPos(user, status) {
      ORDER BY po.PurchaseOrderId DESC`,
     params
   );
-  if (user.role === 'verifier') return rows.map(withoutMoney);
-  return rows;
+  if (user.role !== 'verifier') return rows;
+
+  // The verifier gets the list with all the money removed.
+  const safeRows = [];
+  for (const row of rows) {
+    safeRows.push(withoutMoney(row));
+  }
+  return safeRows;
 }
 
 // One purchase order with its supplier, lines, totals and history. The print page uses the same data.
@@ -537,7 +543,10 @@ function getPo(user, id) {
   // The verifier gets the same purchase order with all the money removed.
   if (user.role === 'verifier') {
     const safe = withoutMoney(po);
-    safe.lines = lines.map(withoutMoney);
+    safe.lines = [];
+    for (const line of lines) {
+      safe.lines.push(withoutMoney(line));
+    }
     safe.history = history;
     return safe;
   }

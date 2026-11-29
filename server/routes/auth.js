@@ -5,7 +5,9 @@ const db = require('../db');
 const router = express.Router();
 
 router.post('/login', async (req, res) => {
-  const { username, password } = req.body || {};
+  const body = req.body || {}; // an empty object when nothing was sent
+  const username = body.username;
+  const password = body.password;
   if (!username || !password) {
     return res.status(400).json({ error: 'Enter your username and password.' });
   }
@@ -13,7 +15,8 @@ router.post('/login', async (req, res) => {
     'SELECT UserId, FullName, PasswordHash, Role FROM AppUser WHERE Username = @username AND IsActive = 1',
     { username: String(username).trim() }
   );
-  const ok = user && (await bcrypt.compare(String(password), user.PasswordHash));
+  let ok = false;
+  if (user) ok = await bcrypt.compare(String(password), user.PasswordHash);
   if (!ok) return res.status(401).json({ error: 'Wrong username or password.' });
 
   req.session.regenerate((err) => {

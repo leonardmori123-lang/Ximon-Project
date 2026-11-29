@@ -5,7 +5,9 @@ const PR_LABELS = { pending: 'Pending approval', approved: 'Approved', on_hold: 
 const PR_CLASSES = { pending: 'text-bg-warning', approved: 'text-bg-success', on_hold: 'text-bg-info', cancelled: 'text-bg-secondary' };
 
 function prBadge(status) {
-  return h('span', { class: `badge ${PR_CLASSES[status] || 'text-bg-light'}` }, PR_LABELS[status] || status);
+  const color = PR_CLASSES[status] || 'text-bg-light';
+  const label = PR_LABELS[status] || status;
+  return h('span', { class: `badge ${color}` }, label);
 }
 
 // Money is saved as whole centavos and shown as pesos: 53266 is 532.66.
@@ -24,7 +26,8 @@ function toCentavos(text) {
   const clean = String(text).trim().replace(/,/g, '');
   if (!/^\d+(\.\d{1,2})?$/.test(clean)) return null;
   const centavos = Math.round(Number(clean) * 100);
-  return centavos > 0 ? centavos : null;
+  if (centavos > 0) return centavos;
+  return null;
 }
 
 const PRICE_ERROR = 'Enter a price above zero, with at most 2 decimals.';
@@ -43,12 +46,15 @@ const PO_LABELS = { open: 'Open', partly_delivered: 'Partly delivered', closed: 
 const PO_CLASSES = { open: 'text-bg-primary', partly_delivered: 'text-bg-warning', closed: 'text-bg-success' };
 
 function poBadge(status) {
-  return h('span', { class: `badge ${PO_CLASSES[status] || 'text-bg-light'}` }, PO_LABELS[status] || status);
+  const color = PO_CLASSES[status] || 'text-bg-light';
+  const label = PO_LABELS[status] || status;
+  return h('span', { class: `badge ${color}` }, label);
 }
 
 // The PO sample shows a dash for an amount of zero (other discounts, shipping).
 function pesosOrDash(centavos) {
-  return centavos ? pesos(centavos) : '-';
+  if (centavos) return pesos(centavos);
+  return '-';
 }
 
 // Turns what the purchaser typed in the discount box into a percent. An empty box is 0.
@@ -58,7 +64,8 @@ function toPercent(text) {
   if (clean === '') return 0;
   if (!/^\d+(\.\d{1,2})?$/.test(clean)) return null;
   const percent = Number(clean);
-  return percent <= 100 ? percent : null;
+  if (percent <= 100) return percent;
+  return null;
 }
 
 // The discount in whole centavos, half up. The same sum the server does, so the preview matches what is saved.

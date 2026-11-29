@@ -6,11 +6,19 @@ let flash = ''; // a short "Saved" line shown once after the page reloads
 
 function info(pr) {
   // The purchaser cannot open RF pages, so the RF number is plain text for them.
-  const rfCell = !pr.RfNumber ? 'None'
-    : user.role === 'owner' ? h('a', { href: `/requisition.html?id=${pr.RequisitionId}` }, pr.RfNumber)
-      : pr.RfNumber;
+  let rfCell = 'None';
+  if (pr.RfNumber) {
+    if (user.role === 'owner') {
+      rfCell = h('a', { href: `/requisition.html?id=${pr.RequisitionId}` }, pr.RfNumber);
+    } else {
+      rfCell = pr.RfNumber;
+    }
+  }
+  if (pr.RfStatus === 'cancelled') {
+    rfCell = h('span', null, rfCell, h('span', { class: 'badge text-bg-secondary ms-2' }, 'RF cancelled'));
+  }
   const pairs = [
-    ['Requisition form', pr.RfStatus === 'cancelled' ? h('span', null, rfCell, h('span', { class: 'badge text-bg-secondary ms-2' }, 'RF cancelled')) : rfCell],
+    ['Requisition form', rfCell],
     ['Project', `${pr.ProjectCode}, ${pr.ProjectName}`],
     ['Created', pr.CreatedAt],
     ['Supplier', pr.SupplierName || 'Not chosen yet'],
@@ -20,7 +28,13 @@ function info(pr) {
   if (pr.DecidedByName) pairs.push(['Decided by', `${pr.DecidedByName}, ${pr.DecidedAt}`]);
   if (pr.OverBudget) pairs.push(['Budget', 'Approved over the project budget']);
   if (pr.OwnerNote) pairs.push(['Owner\'s note', pr.OwnerNote]);
-  return h('dl', { class: 'info-grid' }, pairs.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)]));
+  const box = h('dl', { class: 'info-grid' });
+  for (const pair of pairs) {
+    const label = pair[0];
+    const value = pair[1];
+    box.append(h('dt', null, label), h('dd', null, value));
+  }
+  return box;
 }
 
 // The owner can cancel an RF after its purchase requisition was made. The PR is left as it was,
@@ -28,59 +42,113 @@ function info(pr) {
 function rfCancelledNote(pr) {
   if (pr.RfStatus !== 'cancelled' || pr.Status === 'cancelled') return null;
   const open = pr.Status === 'pending' || pr.Status === 'on_hold';
-  const next = !open ? '' : user.role === 'owner' ? ' You can cancel this purchase requisition too.' : ' The owner decides whether to cancel it too.';
+  let next = ''; // what can still be done, only while the owner has not finished with it
+  if (open) {
+    if (user.role === 'owner') {
+      next = ' You can cancel this purchase requisition too.';
+    } else {
+      next = ' The owner decides whether to cancel it too.';
+    }
+  }
   return h('div', { class: 'panel p-3 mt-3', role: 'status', id: 'rf-cancelled-note' },
     `${pr.RfNumber} was cancelled after this purchase requisition was made. Nothing here was changed.${next}`);
 }
 
 // The lines as saved. The owner always sees this one; the purchaser sees it once the PR is decided.
 function linesTable(pr) {
+  const body = h('tbody', null);
+  for (const l of pr.lines) {
+    let unitPrice = 'Not priced';
+    if (l.UnitPriceCentavos != null) unitPrice = pesos(l.UnitPriceCentavos);
+    let lineTotal = '';
+    if (l.LineTotalCentavos != null) lineTotal = pesos(l.LineTotalCentavos);
+    body.append(h('tr', null,
+      h('td', { class: 'text-nowrap' }, l.Code), h('td', null, l.Description), h('td', null, l.Unit),
+      h('td', { class: 'num' }, qty(l.ShortQty)),
+      h('td', { class: 'num' }, unitPrice),
+      h('td', { class: 'num' }, lineTotal)));
+  }
+
+  let total = '';
+  if (pr.TotalCentavos != null) total = pesos(pr.TotalCentavos);
+  body.append(h('tr', null,
+    h('th', { colSpan: 5, class: 'text-end' }, 'Total'),
+    h('th', { class: 'num' }, total)));
+
   return h('div', { class: 'panel table-responsive mt-4' },
     h('table', { class: 'table mb-0' },
       h('thead', null, h('tr', null,
         h('th', null, 'Code'), h('th', null, 'Description'), h('th', null, 'Unit'),
         h('th', { class: 'num' }, 'Short quantity'), h('th', { class: 'num' }, 'Unit price (PHP)'), h('th', { class: 'num' }, 'Line total (PHP)'))),
-      h('tbody', null,
-        pr.lines.map((l) => h('tr', null,
-          h('td', { class: 'text-nowrap' }, l.Code), h('td', null, l.Description), h('td', null, l.Unit),
-          h('td', { class: 'num' }, qty(l.ShortQty)),
-          h('td', { class: 'num' }, l.UnitPriceCentavos == null ? 'Not priced' : pesos(l.UnitPriceCentavos)),
-          h('td', { class: 'num' }, l.LineTotalCentavos == null ? '' : pesos(l.LineTotalCentavos)))),
-        h('tr', null,
-          h('th', { colSpan: 5, class: 'text-end' }, 'Total'),
-          h('th', { class: 'num' }, pr.TotalCentavos == null ? '' : pesos(pr.TotalCentavos))))));
+      body));
 }
 
 // The purchaser picks one supplier for the whole PR and types a unit price for each line.
 function pricingForm(pr, suppliers) {
   const select = h('select', { class: 'form-select', id: 'supplier', style: 'max-width: 24rem;' },
-    h('option', { value: '' }, 'Choose a supplier'),
-    ...suppliers.filter((s) => s.IsActive).map((s) => h('option', { value: s.SupplierId }, s.Name)));
-  select.value = pr.SupplierId && suppliers.some((s) => s.IsActive && s.SupplierId === pr.SupplierId) ? String(pr.SupplierId) : '';
+    h('option', { value: '' }, 'Choose a supplier'));
+  let hasActiveSupplier = false;
+  let savedSupplierIsActive = false;
+  for (const s of suppliers) {
+    if (!s.IsActive) continue; // only active suppliers can be picked
+    hasActiveSupplier = true;
+    if (s.SupplierId === pr.SupplierId) savedSupplierIsActive = true;
+    select.append(h('option', { value: s.SupplierId }, s.Name));
+  }
+  // Start with the supplier saved before, if there is one and it is still active.
+  if (pr.SupplierId && savedSupplierIsActive) {
+    select.value = String(pr.SupplierId);
+  } else {
+    select.value = '';
+  }
 
   const totalCell = h('th', { class: 'num' });
-  const inputs = pr.lines.map((l) => h('input', {
-    class: 'form-control form-control-sm num', inputMode: 'decimal', autocomplete: 'off',
-    value: l.UnitPriceCentavos == null ? '' : pesosPlain(l.UnitPriceCentavos),
-    'aria-label': `Unit price of ${l.Code}`, style: 'min-width: 7rem; max-width: 10rem; margin-left: auto;',
-  }));
-  const lineCells = pr.lines.map(() => h('td', { class: 'num' }));
+  // For each line: a box for the unit price and a cell for the line total. Same order as pr.lines.
+  const inputs = [];
+  const lineCells = [];
+  for (const l of pr.lines) {
+    let startPrice = '';
+    if (l.UnitPriceCentavos != null) startPrice = pesosPlain(l.UnitPriceCentavos);
+    inputs.push(h('input', {
+      class: 'form-control form-control-sm num', inputMode: 'decimal', autocomplete: 'off',
+      value: startPrice,
+      'aria-label': `Unit price of ${l.Code}`, style: 'min-width: 7rem; max-width: 10rem; margin-left: auto;',
+    }));
+    lineCells.push(h('td', { class: 'num' }));
+  }
   const formError = h('p', { class: 'status-bad small mt-3 mb-0', role: 'alert', hidden: true });
   const fillNote = h('p', { class: 'hint mt-2 mb-0' });
 
+  // Works out each line total and the grand total from what is typed in the boxes.
   function recalc() {
     let total = 0;
     let complete = true;
-    pr.lines.forEach((l, i) => {
+    for (let i = 0; i < pr.lines.length; i += 1) {
       const centavos = toCentavos(inputs[i].value);
-      if (centavos === null) { lineCells[i].textContent = ''; complete = false; return; }
-      const lineTotal = Math.round(Number(l.ShortQty) * centavos);
+      if (centavos === null) {
+        lineCells[i].textContent = '';
+        complete = false;
+        continue;
+      }
+      const lineTotal = Math.round(Number(pr.lines[i].ShortQty) * centavos);
       lineCells[i].textContent = pesos(lineTotal);
       total += lineTotal;
-    });
-    totalCell.textContent = complete ? pesos(total) : '';
+    }
+    // The grand total is shown only when every line has a price.
+    if (complete) {
+      totalCell.textContent = pesos(total);
+    } else {
+      totalCell.textContent = '';
+    }
   }
-  inputs.forEach((input) => input.addEventListener('input', () => { showError(formError, ''); recalc(); }));
+
+  function whenPriceTyped() {
+    showError(formError, '');
+    recalc();
+  }
+  for (const input of inputs) {
+    input.addEventListener('input', whenPriceTyped);
+  }
 
   // A new supplier fills the boxes from that supplier's saved prices; empty where it has none.
   select.addEventListener('change', async () => {
@@ -89,15 +157,34 @@ function pricingForm(pr, suppliers) {
     if (!select.value) return;
     try {
       const supplier = await api(`/api/purchasing/suppliers/${encodeURIComponent(select.value)}`);
-      const byItem = new Map(supplier.prices.map((p) => [p.ItemId, p.UnitPriceCentavos]));
-      pr.lines.forEach((l, i) => {
-        const saved = byItem.get(l.ItemId);
-        inputs[i].value = saved == null ? '' : pesosPlain(saved);
-      });
-      const missing = pr.lines.filter((l) => byItem.get(l.ItemId) == null).length;
-      fillNote.textContent = missing === 0
-        ? 'Prices filled from the supplier\'s list. Change any of them if the supplier quoted something else.'
-        : `${missing === 1 ? '1 line has' : `${missing} lines have`} no saved price from this supplier. Type ${missing === 1 ? 'it' : 'them'} in.`;
+      // A lookup table: item id -> the supplier's saved price.
+      const savedPrices = {};
+      for (const price of supplier.prices) {
+        savedPrices[price.ItemId] = price.UnitPriceCentavos;
+      }
+
+      let missing = 0; // how many lines have no saved price
+      for (let i = 0; i < pr.lines.length; i += 1) {
+        const saved = savedPrices[pr.lines[i].ItemId];
+        if (saved == null) {
+          inputs[i].value = '';
+          missing += 1;
+        } else {
+          inputs[i].value = pesosPlain(saved);
+        }
+      }
+
+      if (missing === 0) {
+        fillNote.textContent = 'Prices filled from the supplier\'s list. Change any of them if the supplier quoted something else.';
+      } else {
+        let lineWords = `${missing} lines have`;
+        let pronoun = 'them';
+        if (missing === 1) {
+          lineWords = '1 line has';
+          pronoun = 'it';
+        }
+        fillNote.textContent = `${lineWords} no saved price from this supplier. Type ${pronoun} in.`;
+      }
       recalc();
     } catch (err) {
       showError(errorBox, err.message);
@@ -107,15 +194,21 @@ function pricingForm(pr, suppliers) {
   async function save() {
     showError(formError, '');
     showError(errorBox, '');
-    if (!select.value) { showError(formError, 'Choose a supplier.'); return; }
+    if (!select.value) {
+      showError(formError, 'Choose a supplier.');
+      return;
+    }
     const lines = [];
     for (let i = 0; i < pr.lines.length; i += 1) {
       const centavos = toCentavos(inputs[i].value);
-      if (centavos === null) { showError(formError, `${pr.lines[i].Code}: ${PRICE_ERROR}`); return; }
+      if (centavos === null) {
+        showError(formError, `${pr.lines[i].Code}: ${PRICE_ERROR}`);
+        return;
+      }
       lines.push({ prLineId: pr.lines[i].PrLineId, unitPriceCentavos: centavos });
     }
     try {
-      await api(`/api/purchasing/prs/${id}/prices`, { method: 'PUT', body: { supplierId: Number(select.value), lines } });
+      await api(`/api/purchasing/prs/${id}/prices`, { method: 'PUT', body: { supplierId: Number(select.value), lines: lines } });
       flash = 'Saved. The owner has been notified.';
       await load();
     } catch (err) {
@@ -123,11 +216,29 @@ function pricingForm(pr, suppliers) {
     }
   }
 
-  const intro = pr.Status === 'on_hold'
-    ? 'The owner put this on hold. Change the supplier or the prices and save to send it back for approval.'
-    : pr.SupplierId
-      ? 'Prices are saved. You can still change the supplier or the prices until the owner decides.'
-      : 'Choose a supplier and enter a unit price for every line. The owner is notified when you save.';
+  // The text above the form and on the button depend on how far this PR has gone.
+  let intro = 'Choose a supplier and enter a unit price for every line. The owner is notified when you save.';
+  let buttonText = 'Save prices';
+  if (pr.Status === 'on_hold') {
+    intro = 'The owner put this on hold. Change the supplier or the prices and save to send it back for approval.';
+    buttonText = 'Save and send back for approval';
+  } else if (pr.SupplierId) {
+    intro = 'Prices are saved. You can still change the supplier or the prices until the owner decides.';
+  }
+
+  let noSupplierHint = null;
+  if (!hasActiveSupplier) {
+    noSupplierHint = h('p', { class: 'hint mt-2 mb-0' }, 'No active supplier yet. ', h('a', { href: '/suppliers.html' }, 'Add one first.'));
+  }
+
+  const body = h('tbody', null);
+  for (let i = 0; i < pr.lines.length; i += 1) {
+    const l = pr.lines[i];
+    body.append(h('tr', null,
+      h('td', { class: 'text-nowrap' }, l.Code), h('td', null, l.Description), h('td', null, l.Unit),
+      h('td', { class: 'num' }, qty(l.ShortQty)), h('td', null, inputs[i]), lineCells[i]));
+  }
+  body.append(h('tr', null, h('th', { colSpan: 5, class: 'text-end' }, 'Total'), totalCell));
 
   recalc();
   return h('div', { class: 'panel p-3 mt-4' },
@@ -135,21 +246,16 @@ function pricingForm(pr, suppliers) {
     h('p', { class: 'hint' }, intro),
     h('label', { class: 'form-label', htmlFor: 'supplier' }, 'Supplier'),
     select,
-    suppliers.some((s) => s.IsActive) ? null : h('p', { class: 'hint mt-2 mb-0' }, 'No active supplier yet. ', h('a', { href: '/suppliers.html' }, 'Add one first.')),
+    noSupplierHint,
     fillNote,
     h('div', { class: 'table-responsive mt-3' },
       h('table', { class: 'table mb-0 align-middle' },
         h('thead', null, h('tr', null,
           h('th', null, 'Code'), h('th', null, 'Description'), h('th', null, 'Unit'),
           h('th', { class: 'num' }, 'Short quantity'), h('th', { class: 'num' }, 'Unit price (PHP)'), h('th', { class: 'num' }, 'Line total (PHP)'))),
-        h('tbody', null,
-          pr.lines.map((l, i) => h('tr', null,
-            h('td', { class: 'text-nowrap' }, l.Code), h('td', null, l.Description), h('td', null, l.Unit),
-            h('td', { class: 'num' }, qty(l.ShortQty)), h('td', null, inputs[i]), lineCells[i])),
-          h('tr', null, h('th', { colSpan: 5, class: 'text-end' }, 'Total'), totalCell)))),
+        body)),
     formError,
-    h('button', { class: 'btn btn-ximon mt-3', type: 'button', onclick: save },
-      pr.Status === 'on_hold' ? 'Save and send back for approval' : 'Save prices'));
+    h('button', { class: 'btn btn-ximon mt-3', type: 'button', onclick: save }, buttonText));
 }
 
 // The owner's decision. Approving needs no reason, except a note when the PR is over the project budget;
@@ -157,7 +263,11 @@ function pricingForm(pr, suppliers) {
 // pr.decisions lists the buttons that make sense for this status, so the server and the screen agree.
 function decisionPanel(pr) {
   if (!pr.decisions || pr.decisions.length === 0) return null;
-  const can = (action) => pr.decisions.includes(action);
+
+  function can(action) {
+    return pr.decisions.includes(action);
+  }
+
   const reason = h('textarea', {
     class: 'form-control', id: 'decision-reason', rows: 2, maxLength: 300,
     placeholder: 'Reason, required to put on hold or cancel',
@@ -165,29 +275,65 @@ function decisionPanel(pr) {
   const formError = h('p', { class: 'status-bad small mt-3 mb-0', role: 'alert', hidden: true });
   // Over budget: the owner can still approve, but has to say why. The server checks this again.
   const overBudget = Boolean(pr.budget && pr.budget.overBudget);
-  const note = overBudget ? h('textarea', {
-    class: 'form-control', id: 'decision-note', rows: 2, maxLength: 300,
-    placeholder: 'Why are you approving it over the budget?',
-  }) : null;
+  let note = null; // the note box, only when over budget
+  if (overBudget) {
+    note = h('textarea', {
+      class: 'form-control', id: 'decision-note', rows: 2, maxLength: 300,
+      placeholder: 'Why are you approving it over the budget?',
+    });
+  }
 
-  async function decide(action, { reasonNeeded, confirmText, done }) {
+  // action is 'approve', 'hold' or 'cancel'.
+  // options: reasonNeeded (true or false), confirmText (a question to ask first), done (message afterwards).
+  async function decide(action, options) {
     showError(formError, '');
     showError(errorBox, '');
     const text = reason.value.trim();
-    if (reasonNeeded && !text) { showError(formError, 'Write the reason first.'); return; }
-    const noteText = note ? note.value.trim() : '';
-    if (action === 'approve' && overBudget && !noteText) { showError(formError, 'Write why you are approving it over the budget first.'); return; }
-    if (confirmText && !window.confirm(confirmText)) return;
+    if (options.reasonNeeded && !text) {
+      showError(formError, 'Write the reason first.');
+      return;
+    }
+    let noteText = '';
+    if (note) noteText = note.value.trim();
+    if (action === 'approve' && overBudget && !noteText) {
+      showError(formError, 'Write why you are approving it over the budget first.');
+      return;
+    }
+    if (options.confirmText && !window.confirm(options.confirmText)) return;
+
     let body = {};
-    if (reasonNeeded) body = { reason: text };
-    else if (action === 'approve' && overBudget) body = { note: noteText };
+    if (options.reasonNeeded) {
+      body = { reason: text };
+    } else if (action === 'approve' && overBudget) {
+      body = { note: noteText };
+    }
     try {
-      await api(`/api/purchasing/prs/${id}/${action}`, { method: 'POST', body });
-      flash = done;
+      await api(`/api/purchasing/prs/${id}/${action}`, { method: 'POST', body: body });
+      flash = options.done;
       await load();
     } catch (err) {
       showError(formError, err.message);
     }
+  }
+
+  function approve() {
+    let question = `Approve ${pr.PrNumber}? The total is PHP ${pesos(pr.TotalCentavos)}.`;
+    if (overBudget) {
+      question = `Approve ${pr.PrNumber}? The total is PHP ${pesos(pr.TotalCentavos)}. It is over the project budget by PHP ${pesos(pr.budget.overByCentavos)}, and your note is saved with it.`;
+    }
+    decide('approve', { confirmText: question, done: 'Approved. The purchaser has been notified.' });
+  }
+
+  function hold() {
+    decide('hold', { reasonNeeded: true, done: 'Put on hold. The purchaser has been notified.' });
+  }
+
+  function cancel() {
+    decide('cancel', {
+      reasonNeeded: true,
+      confirmText: `Cancel ${pr.PrNumber}? It stays on file but cannot be reopened. The shortage on the RF stays.`,
+      done: 'Cancelled. The purchaser has been notified.',
+    });
   }
 
   let intro = 'Check the supplier, the prices and the total, then decide.';
@@ -197,38 +343,36 @@ function decisionPanel(pr) {
     intro = 'The purchaser has not saved a supplier and prices yet, so it cannot be approved. You can still put it on hold or cancel it.';
   }
 
+  // The Approve button, with the over-budget warning and note box above it when needed.
+  let approveArea = null;
+  if (can('approve')) {
+    approveArea = h('div', { class: 'mb-3' });
+    let buttonText = 'Approve';
+    if (overBudget) {
+      buttonText = 'Approve over budget';
+      approveArea.append(h('div', { class: 'mb-2' },
+        h('p', { class: 'status-bad fw-semibold mb-2', role: 'status' }, `This is over the project budget by PHP ${pesos(pr.budget.overByCentavos)}. To approve it, write why.`),
+        h('label', { class: 'form-label', htmlFor: 'decision-note' }, 'Your note for approving over the budget'),
+        note));
+    }
+    approveArea.append(h('button', { class: 'btn btn-success', type: 'button', onclick: approve }, buttonText));
+  }
+
+  const otherButtons = h('div', { class: 'd-flex flex-wrap gap-2 mt-2' });
+  if (can('hold')) {
+    otherButtons.append(h('button', { class: 'btn btn-outline-secondary', type: 'button', onclick: hold }, 'Put on hold'));
+  }
+  if (can('cancel')) {
+    otherButtons.append(h('button', { class: 'btn btn-outline-danger', type: 'button', onclick: cancel }, 'Cancel purchase requisition'));
+  }
+
   return h('div', { class: 'panel p-3 mt-4' },
     h('h2', { class: 'h6' }, 'Your decision'),
     h('p', { class: 'hint' }, intro),
-    can('approve') ? h('div', { class: 'mb-3' },
-      overBudget ? h('div', { class: 'mb-2' },
-        h('p', { class: 'status-bad fw-semibold mb-2', role: 'status' }, `This is over the project budget by PHP ${pesos(pr.budget.overByCentavos)}. To approve it, write why.`),
-        h('label', { class: 'form-label', htmlFor: 'decision-note' }, 'Your note for approving over the budget'),
-        note) : null,
-      h('button', {
-        class: 'btn btn-success', type: 'button',
-        onclick: () => decide('approve', {
-          confirmText: overBudget
-            ? `Approve ${pr.PrNumber}? The total is PHP ${pesos(pr.TotalCentavos)}. It is over the project budget by PHP ${pesos(pr.budget.overByCentavos)}, and your note is saved with it.`
-            : `Approve ${pr.PrNumber}? The total is PHP ${pesos(pr.TotalCentavos)}.`,
-          done: 'Approved. The purchaser has been notified.',
-        }),
-      }, overBudget ? 'Approve over budget' : 'Approve')) : null,
+    approveArea,
     h('label', { class: 'form-label', htmlFor: 'decision-reason' }, 'Reason'),
     reason,
-    h('div', { class: 'd-flex flex-wrap gap-2 mt-2' },
-      can('hold') ? h('button', {
-        class: 'btn btn-outline-secondary', type: 'button',
-        onclick: () => decide('hold', { reasonNeeded: true, done: 'Put on hold. The purchaser has been notified.' }),
-      }, 'Put on hold') : null,
-      can('cancel') ? h('button', {
-        class: 'btn btn-outline-danger', type: 'button',
-        onclick: () => decide('cancel', {
-          reasonNeeded: true,
-          confirmText: `Cancel ${pr.PrNumber}? It stays on file but cannot be reopened. The shortage on the RF stays.`,
-          done: 'Cancelled. The purchaser has been notified.',
-        }),
-      }, 'Cancel purchase requisition') : null),
+    otherButtons,
     formError);
 }
 
@@ -237,7 +381,16 @@ function budgetPanel(pr) {
   const b = pr.budget;
   if (!b) return null;
   if (!b.budgetSet) return h('p', { class: 'hint mt-3' }, 'No material budget is set for this project, so nothing is checked.');
-  const row = (label, value) => h('tr', null, h('td', null, label), h('td', { class: 'num' }, value));
+
+  function row(label, value) {
+    return h('tr', null, h('td', null, label), h('td', { class: 'num' }, value));
+  }
+
+  let verdict = h('p', { class: 'status-ok mt-3 mb-0', role: 'status' }, 'Within the budget.');
+  if (b.overBudget) {
+    verdict = h('p', { class: 'status-bad fw-semibold mt-3 mb-0', role: 'status' }, `Over budget by PHP ${pesos(b.overByCentavos)}.`);
+  }
+
   return h('div', { class: 'panel p-3 mt-4' },
     h('h2', { class: 'h6' }, 'Project budget'),
     h('table', { class: 'table mb-0', style: 'max-width: 32rem;' },
@@ -246,9 +399,7 @@ function budgetPanel(pr) {
         row('Already promised: POs made and approved PRs (PHP)', pesos(b.committedCentavos)),
         row('Left before this PR (PHP)', pesos(b.remainingCentavos)),
         row('This PR (PHP)', pesos(b.prTotalCentavos)))),
-    b.overBudget
-      ? h('p', { class: 'status-bad fw-semibold mt-3 mb-0', role: 'status' }, `Over budget by PHP ${pesos(b.overByCentavos)}.`)
-      : h('p', { class: 'status-ok mt-3 mb-0', role: 'status' }, 'Within the budget.'));
+    verdict);
 }
 
 // Shown to both roles once the PO exists.
@@ -289,15 +440,24 @@ function poForm(pr) {
     discountCell.textContent = pesos(off);
     totalCell.textContent = pesos(subtotal - off);
   }
-  discount.addEventListener('input', () => { showError(formError, ''); recalc(); });
+  discount.addEventListener('input', () => {
+    showError(formError, '');
+    recalc();
+  });
 
   const button = h('button', { class: 'btn btn-ximon mt-3', type: 'button' }, 'Make purchase order');
   async function make() {
     showError(formError, '');
     showError(errorBox, '');
     const percent = toPercent(discount.value);
-    if (percent === null) { showError(formError, PERCENT_ERROR); return; }
-    if (date.value && date.value < todayLocal()) { showError(formError, 'The expected delivery date cannot be in the past.'); return; }
+    if (percent === null) {
+      showError(formError, PERCENT_ERROR);
+      return;
+    }
+    if (date.value && date.value < todayLocal()) {
+      showError(formError, 'The expected delivery date cannot be in the past.');
+      return;
+    }
     const total = subtotal - discountOf(subtotal, percent);
     if (!window.confirm(`Make the purchase order for PHP ${pesos(total)}? Only one purchase order can be made from this requisition.`)) return;
     button.disabled = true;
@@ -333,16 +493,26 @@ function poForm(pr) {
 }
 
 function historyTable(pr) {
+  const body = h('tbody', null);
+  for (const e of pr.history) {
+    let change;
+    if (e.FromStatus) {
+      change = `${PR_LABELS[e.FromStatus]} to ${PR_LABELS[e.ToStatus]}`;
+    } else {
+      change = `Created as ${PR_LABELS[e.ToStatus].toLowerCase()}`;
+    }
+    body.append(h('tr', null,
+      h('td', null, e.ChangedAt),
+      h('td', null, e.ChangedByName),
+      h('td', null, change),
+      h('td', null, e.Reason || '')));
+  }
   return h('div', null,
     h('h2', { class: 'h6 mt-4' }, 'History'),
     h('div', { class: 'panel table-responsive' },
       h('table', { class: 'table mb-0' },
         h('thead', null, h('tr', null, h('th', null, 'When'), h('th', null, 'Who'), h('th', null, 'Change'), h('th', null, 'Reason'))),
-        h('tbody', null, pr.history.map((e) => h('tr', null,
-          h('td', null, e.ChangedAt),
-          h('td', null, e.ChangedByName),
-          h('td', null, e.FromStatus ? `${PR_LABELS[e.FromStatus]} to ${PR_LABELS[e.ToStatus]}` : `Created as ${PR_LABELS[e.ToStatus].toLowerCase()}`),
-          h('td', null, e.Reason || '')))))));
+        body)));
 }
 
 async function load() {
@@ -350,20 +520,34 @@ async function load() {
   try {
     const pr = await api(`/api/purchasing/prs/${encodeURIComponent(id)}`);
     // Only the purchaser prices, so only the purchaser needs the supplier list.
-    const suppliers = pr.canPrice ? await api('/api/purchasing/suppliers') : [];
-    // filter(Boolean): replaceChildren would print the word "null" for a missing block
-    content.replaceChildren(...[
-      h('div', { class: 'd-flex align-items-center gap-3 mb-3' }, h('h1', { class: 'h5 mb-0' }, pr.PrNumber), prBadge(pr.Status)),
-      flash ? h('p', { class: 'status-ok', role: 'status' }, flash) : null,
-      h('div', { class: 'panel p-3' }, info(pr)),
-      rfCancelledNote(pr),
-      poPanel(pr),
-      pr.canPrice ? pricingForm(pr, suppliers) : linesTable(pr),
-      budgetPanel(pr),
-      pr.canMakePo ? poForm(pr) : null,
-      decisionPanel(pr),
-      historyTable(pr),
-    ].filter(Boolean));
+    let suppliers = [];
+    if (pr.canPrice) suppliers = await api('/api/purchasing/suppliers');
+
+    let savedMessage = null;
+    if (flash) savedMessage = h('p', { class: 'status-ok', role: 'status' }, flash);
+
+    // The one who can price sees the form with input boxes. Everyone else sees the saved lines.
+    let lines;
+    if (pr.canPrice) {
+      lines = pricingForm(pr, suppliers);
+    } else {
+      lines = linesTable(pr);
+    }
+
+    const header = h('div', { class: 'd-flex align-items-center gap-3 mb-3' }, h('h1', { class: 'h5 mb-0' }, pr.PrNumber), prBadge(pr.Status));
+    const details = h('div', { class: 'panel p-3' }, info(pr));
+    const cancelledNote = rfCancelledNote(pr);
+    const orderLink = poPanel(pr);
+    const budget = budgetPanel(pr);
+    let orderForm = null;
+    if (pr.canMakePo) orderForm = poForm(pr);
+
+    // Some parts are null when there is nothing to show.
+    const blocks = [header, savedMessage, details, cancelledNote, orderLink, lines, budget, orderForm, decisionPanel(pr), historyTable(pr)];
+    content.replaceChildren();
+    for (const block of blocks) {
+      if (block) content.append(block); // skip null, or the page would print the word "null"
+    }
     flash = '';
   } catch (err) {
     content.replaceChildren();
@@ -373,7 +557,10 @@ async function load() {
 
 async function start() {
   user = await startPage(['purchaser', 'owner']);
-  if (!id) { showError(errorBox, 'No purchase requisition chosen.'); return; }
+  if (!id) {
+    showError(errorBox, 'No purchase requisition chosen.');
+    return;
+  }
   await load();
 }
 

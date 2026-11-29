@@ -20,7 +20,8 @@ router.get('/:id', requireRole(...READERS), (req, res) => {
 });
 
 router.post('/', requireRole(ROLES.CUSTODIAN), (req, res) => {
-  const requisitionId = parseId((req.body || {}).requisitionId, 'Choose a requisition.');
+  const body = req.body || {};
+  const requisitionId = parseId(body.requisitionId, 'Choose a requisition.');
   res.status(201).json(issuance.prepareSlip(req.session.user, requisitionId));
 });
 
@@ -33,7 +34,8 @@ router.post('/:id/cancel', requireRole(ROLES.CUSTODIAN), (req, res) => {
 });
 
 router.post('/:id/acknowledge', requireRole(ROLES.FOREMAN), (req, res) => {
-  res.json(issuance.acknowledgeSlip(req.session.user, parseId(req.params.id), (req.body || {}).remarks));
+  const body = req.body || {};
+  res.json(issuance.acknowledgeSlip(req.session.user, parseId(req.params.id), body.remarks));
 });
 
 module.exports = router;

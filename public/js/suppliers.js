@@ -5,37 +5,71 @@ const form = document.getElementById('supplier-form');
 const formError = document.getElementById('form-error');
 const pricesSection = document.getElementById('prices');
 const priceRows = document.getElementById('price-rows');
-const field = (id) => document.getElementById(id);
+
+function field(id) {
+  return document.getElementById(id);
+}
 
 let suppliers = [];
 let editingId = null;
 let pricedSupplierId = null;
 
 function render() {
-  rows.replaceChildren(...suppliers.map((s) => h('tr', { class: s.IsActive ? '' : 'text-muted' },
-    h('td', null, h('strong', null, s.Name)),
-    h('td', null, [s.ContactPerson, s.Phone].filter(Boolean).join(', ')),
-    h('td', null, s.PaymentTerms || ''),
-    h('td', { class: 'num' }, s.LeadTimeDays),
-    h('td', { class: 'num' }, s.PriceCount),
-    h('td', null, s.IsActive ? 'Active' : h('span', { class: 'badge text-bg-secondary' }, 'Inactive')),
-    h('td', { class: 'text-end text-nowrap' },
-      h('button', { class: 'btn btn-sm btn-outline-secondary me-2', type: 'button', onclick: () => openForm(s) }, 'Edit'),
-      h('button', { class: 'btn btn-sm btn-outline-secondary', type: 'button', onclick: () => showPrices(s.SupplierId) }, 'Prices')))));
+  rows.replaceChildren(); // empty the table, then add one row for each supplier
+  for (const s of suppliers) {
+    const contact = [];
+    if (s.ContactPerson) contact.push(s.ContactPerson);
+    if (s.Phone) contact.push(s.Phone);
+
+    // An inactive supplier is shown in grey with a badge.
+    let rowClass = '';
+    let status = 'Active';
+    if (!s.IsActive) {
+      rowClass = 'text-muted';
+      status = h('span', { class: 'badge text-bg-secondary' }, 'Inactive');
+    }
+
+    rows.append(h('tr', { class: rowClass },
+      h('td', null, h('strong', null, s.Name)),
+      h('td', null, contact.join(', ')),
+      h('td', null, s.PaymentTerms || ''),
+      h('td', { class: 'num' }, s.LeadTimeDays),
+      h('td', { class: 'num' }, s.PriceCount),
+      h('td', null, status),
+      h('td', { class: 'text-end text-nowrap' },
+        h('button', { class: 'btn btn-sm btn-outline-secondary me-2', type: 'button', onclick: () => openForm(s) }, 'Edit'),
+        h('button', { class: 'btn btn-sm btn-outline-secondary', type: 'button', onclick: () => showPrices(s.SupplierId) }, 'Prices'))));
+  }
   empty.hidden = suppliers.length > 0;
 }
 
 function openForm(supplier) {
-  editingId = supplier ? supplier.SupplierId : null;
-  document.getElementById('form-title').textContent = supplier ? `Edit ${supplier.Name}` : 'Add supplier';
-  field('f-name').value = supplier ? supplier.Name : '';
-  field('f-contact').value = supplier ? supplier.ContactPerson || '' : '';
-  field('f-phone').value = supplier ? supplier.Phone || '' : '';
-  field('f-email').value = supplier ? supplier.Email || '' : '';
-  field('f-address').value = supplier ? supplier.Address || '' : '';
-  field('f-terms').value = supplier ? supplier.PaymentTerms || '' : '';
-  field('f-lead').value = supplier ? supplier.LeadTimeDays : 0;
-  field('f-active').checked = supplier ? Boolean(supplier.IsActive) : true;
+  const title = document.getElementById('form-title');
+  if (supplier) {
+    // Editing: fill the form with the saved values.
+    editingId = supplier.SupplierId;
+    title.textContent = `Edit ${supplier.Name}`;
+    field('f-name').value = supplier.Name;
+    field('f-contact').value = supplier.ContactPerson || '';
+    field('f-phone').value = supplier.Phone || '';
+    field('f-email').value = supplier.Email || '';
+    field('f-address').value = supplier.Address || '';
+    field('f-terms').value = supplier.PaymentTerms || '';
+    field('f-lead').value = supplier.LeadTimeDays;
+    field('f-active').checked = Boolean(supplier.IsActive);
+  } else {
+    // Adding: start with an empty form.
+    editingId = null;
+    title.textContent = 'Add supplier';
+    field('f-name').value = '';
+    field('f-contact').value = '';
+    field('f-phone').value = '';
+    field('f-email').value = '';
+    field('f-address').value = '';
+    field('f-terms').value = '';
+    field('f-lead').value = 0;
+    field('f-active').checked = true;
+  }
   field('active-wrap').hidden = !supplier;
   showError(formError, '');
   form.hidden = false;
@@ -61,8 +95,13 @@ form.addEventListener('submit', async (event) => {
     isActive: field('f-active').checked,
   };
   try {
-    await api(editingId ? `/api/purchasing/suppliers/${editingId}` : '/api/purchasing/suppliers',
-      { method: editingId ? 'PUT' : 'POST', body });
+    let url = '/api/purchasing/suppliers';
+    let method = 'POST';
+    if (editingId) {
+      url = `/api/purchasing/suppliers/${editingId}`;
+      method = 'PUT';
+    }
+    await api(url, { method: method, body: body });
     closeForm();
     await load();
   } catch (err) {
@@ -72,15 +111,21 @@ form.addEventListener('submit', async (event) => {
 
 // One price row: a box for the peso amount and its own Save button.
 function priceRow(supplierId, price) {
+  let startPrice = '';
+  if (price.UnitPriceCentavos != null) startPrice = pesosPlain(price.UnitPriceCentavos);
   const input = h('input', {
     class: 'form-control form-control-sm num', inputMode: 'decimal', autocomplete: 'off',
-    value: price.UnitPriceCentavos == null ? '' : pesosPlain(price.UnitPriceCentavos),
+    value: startPrice,
     placeholder: 'No price yet', 'aria-label': `Price of ${price.Code}`,
   });
   const note = h('span', { class: 'hint ms-2' });
   async function save() {
     const centavos = toCentavos(input.value);
-    if (centavos === null) { note.textContent = PRICE_ERROR; note.className = 'status-bad small ms-2'; return; }
+    if (centavos === null) {
+      note.textContent = PRICE_ERROR;
+      note.className = 'status-bad small ms-2';
+      return;
+    }
     try {
       await api(`/api/purchasing/suppliers/${supplierId}/prices/${price.ItemId}`, { method: 'PUT', body: { unitPriceCentavos: centavos } });
       input.value = pesosPlain(centavos);
@@ -92,7 +137,10 @@ function priceRow(supplierId, price) {
       note.className = 'status-bad small ms-2';
     }
   }
-  input.addEventListener('keydown', (event) => { if (event.key === 'Enter') save(); });
+  // Pressing Enter in the box saves, the same as the Save button.
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') save();
+  });
   return h('tr', null,
     h('td', null, h('strong', null, price.Code)),
     h('td', null, price.Description),
@@ -107,7 +155,10 @@ async function showPrices(supplierId) {
     const supplier = await api(`/api/purchasing/suppliers/${supplierId}`);
     pricedSupplierId = supplierId;
     document.getElementById('prices-title').textContent = `Prices from ${supplier.Name}`;
-    priceRows.replaceChildren(...supplier.prices.map((p) => priceRow(supplierId, p)));
+    priceRows.replaceChildren();
+    for (const price of supplier.prices) {
+      priceRows.append(priceRow(supplierId, price));
+    }
     pricesSection.hidden = false;
     pricesSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (err) {
@@ -128,7 +179,14 @@ async function load() {
   try {
     suppliers = await api('/api/purchasing/suppliers');
     render();
-    if (pricedSupplierId && !suppliers.some((s) => s.SupplierId === pricedSupplierId)) pricesSection.hidden = true;
+    // Hide the price list if its supplier is no longer in the table.
+    if (pricedSupplierId) {
+      let stillListed = false;
+      for (const s of suppliers) {
+        if (s.SupplierId === pricedSupplierId) stillListed = true;
+      }
+      if (!stillListed) pricesSection.hidden = true;
+    }
   } catch (err) {
     showError(errorBox, err.message);
   }

@@ -11,7 +11,10 @@ const adjustModal = new bootstrap.Modal(document.getElementById('adjust-modal'))
 const historyModal = new bootstrap.Modal(document.getElementById('history-modal'));
 const historyRows = document.getElementById('history-rows');
 const historyError = document.getElementById('history-error');
-const field = (id) => document.getElementById(id);
+
+function field(id) {
+  return document.getElementById(id);
+}
 
 let items = [];
 let canEdit = false;
@@ -22,13 +25,37 @@ let adjustingId = null;
 
 function render() {
   const text = search.value.trim().toLowerCase();
-  const shown = items.filter((i) => `${i.Code} ${i.Description} ${i.Location || ''}`.toLowerCase().includes(text)
-    && (!lowOnly.checked || i.IsLow));
-  rows.replaceChildren(...shown.map((i) => {
-    const row = h('tr', { class: i.IsActive ? '' : 'text-muted' },
-      h('td', null, h('strong', null, i.Code), i.IsTool ? h('span', { class: 'badge text-bg-light ms-2' }, 'tool') : null,
-        i.IsActive ? null : h('span', { class: 'badge text-bg-secondary ms-2' }, 'inactive'),
-        i.IsLow ? h('span', { class: 'badge text-bg-danger ms-2' }, 'Low') : null),
+  rows.replaceChildren(); // empty the table, then add one row for each item that matches
+  let shownCount = 0;
+
+  for (const i of items) {
+    // Skip the item if it does not match the search box or the "Low stock only" box.
+    const words = `${i.Code} ${i.Description} ${i.Location || ''}`.toLowerCase();
+    if (!words.includes(text)) continue;
+    if (lowOnly.checked && !i.IsLow) continue;
+    shownCount += 1;
+
+    const codeCell = h('td', null, h('strong', null, i.Code));
+    if (i.IsTool) codeCell.append(h('span', { class: 'badge text-bg-light ms-2' }, 'tool'));
+    if (!i.IsActive) codeCell.append(h('span', { class: 'badge text-bg-secondary ms-2' }, 'inactive'));
+    if (i.IsLow) codeCell.append(h('span', { class: 'badge text-bg-danger ms-2' }, 'Low'));
+
+    // Which buttons appear depends on the role of the person logged in.
+    const buttons = h('td', { class: 'text-end text-nowrap' });
+    if (canHistory) {
+      buttons.append(h('button', { class: 'btn btn-sm btn-outline-secondary', type: 'button', onclick: () => openHistory(i) }, 'History'));
+    }
+    if (canEdit) {
+      buttons.append(h('button', { class: 'btn btn-sm btn-outline-secondary ms-1', type: 'button', onclick: () => openForm(i) }, 'Edit'));
+    }
+    if (canAdjust) {
+      buttons.append(h('button', { class: 'btn btn-sm btn-outline-secondary ms-1', type: 'button', onclick: () => openAdjust(i) }, 'Adjust'));
+    }
+
+    let rowClass = '';
+    if (!i.IsActive) rowClass = 'text-muted';
+    rows.append(h('tr', { class: rowClass },
+      codeCell,
       h('td', null, i.Description),
       h('td', null, i.Unit),
       h('td', null, i.Location || ''),
@@ -37,27 +64,40 @@ function render() {
       h('td', { class: 'num' }, qty(i.Available)),
       h('td', { class: 'num' }, qty(i.ReorderPoint)),
       h('td', { class: 'num' }, i.LeadTimeDays),
-      h('td', { class: 'text-end text-nowrap' },
-        canHistory ? h('button', { class: 'btn btn-sm btn-outline-secondary', type: 'button', onclick: () => openHistory(i) }, 'History') : null,
-        canEdit ? h('button', { class: 'btn btn-sm btn-outline-secondary ms-1', type: 'button', onclick: () => openForm(i) }, 'Edit') : null,
-        canAdjust ? h('button', { class: 'btn btn-sm btn-outline-secondary ms-1', type: 'button', onclick: () => openAdjust(i) }, 'Adjust') : null));
-    return row;
-  }));
-  empty.hidden = shown.length > 0;
+      buttons));
+  }
+
+  empty.hidden = shownCount > 0;
 }
 
 function openForm(item) {
-  editingId = item ? item.ItemId : null;
-  document.getElementById('modal-title').textContent = item ? `Edit ${item.Code}` : 'Add item';
-  field('f-code').value = item ? item.Code : '';
+  const title = document.getElementById('modal-title');
+  if (item) {
+    // Editing: fill the form with the saved values.
+    editingId = item.ItemId;
+    title.textContent = `Edit ${item.Code}`;
+    field('f-code').value = item.Code;
+    field('f-description').value = item.Description;
+    field('f-unit').value = item.Unit;
+    field('f-location').value = item.Location || '';
+    field('f-reorder').value = item.ReorderPoint;
+    field('f-lead').value = item.LeadTimeDays;
+    field('f-tool').checked = Boolean(item.IsTool);
+    field('f-active').checked = Boolean(item.IsActive);
+  } else {
+    // Adding: start with an empty form.
+    editingId = null;
+    title.textContent = 'Add item';
+    field('f-code').value = '';
+    field('f-description').value = '';
+    field('f-unit').value = '';
+    field('f-location').value = '';
+    field('f-reorder').value = 0;
+    field('f-lead').value = 0;
+    field('f-tool').checked = false;
+    field('f-active').checked = true;
+  }
   field('f-code').disabled = Boolean(item); // the code never changes once documents use it
-  field('f-description').value = item ? item.Description : '';
-  field('f-unit').value = item ? item.Unit : '';
-  field('f-location').value = item ? item.Location || '' : '';
-  field('f-reorder').value = item ? item.ReorderPoint : 0;
-  field('f-lead').value = item ? item.LeadTimeDays : 0;
-  field('f-tool').checked = item ? Boolean(item.IsTool) : false;
-  field('f-active').checked = item ? Boolean(item.IsActive) : true;
   field('active-wrap').hidden = !item;
   showError(formError, '');
   modal.show();
@@ -77,7 +117,13 @@ form.addEventListener('submit', async (event) => {
     isActive: field('f-active').checked,
   };
   try {
-    await api(editingId ? `/api/items/${editingId}` : '/api/items', { method: editingId ? 'PUT' : 'POST', body });
+    let url = '/api/items';
+    let method = 'POST';
+    if (editingId) {
+      url = `/api/items/${editingId}`;
+      method = 'PUT';
+    }
+    await api(url, { method: method, body: body });
     modal.hide();
     await load();
   } catch (err) {
@@ -118,7 +164,12 @@ adjustForm.addEventListener('submit', async (event) => {
 // Read-only stock history of one item: every movement in the stock log, newest first.
 // Reserved units are not movements, so they are not listed.
 const MOVEMENT_LABELS = { opening: 'Opening balance', receipt: 'Received', issue: 'Issued', return: 'Returned', adjustment: 'Adjusted' };
-const signed = (n) => `${n > 0 ? '+' : ''}${qty(n)}`;
+
+// A quantity with a "+" in front when stock went up.
+function signed(n) {
+  if (n > 0) return `+${qty(n)}`;
+  return `${qty(n)}`;
+}
 
 async function openHistory(item) {
   document.getElementById('history-code').textContent = item.Code;
@@ -132,17 +183,28 @@ async function openHistory(item) {
   try {
     const data = await api(`/api/items/${item.ItemId}/history`);
     const check = document.getElementById('history-check');
-    check.className = `small mb-3 ${data.matches ? 'status-ok' : 'status-bad'}`;
-    check.textContent = data.matches
-      ? `The stock log adds up to On hand: ${qty(data.logTotal)} ${data.item.Unit}.`
-      : `The stock log adds up to ${qty(data.logTotal)} but On hand is ${qty(data.item.OnHand)}. A movement is missing from the log. Ask the warehouse to check it.`;
-    historyRows.replaceChildren(...data.rows.map((r) => h('tr', null,
-      h('td', { class: 'text-nowrap' }, r.CreatedAt.slice(0, 16)),
-      h('td', { class: 'text-nowrap' }, MOVEMENT_LABELS[r.TxType] || r.TxType),
-      h('td', { class: 'num' }, signed(r.Quantity)),
-      h('td', { class: 'num' }, qty(r.OnHandAfter)),
-      h('td', null, r.CreatedByName),
-      h('td', null, [r.Note, r.ProjectCode].filter(Boolean).join(' · ')))));
+    if (data.matches) {
+      check.className = 'small mb-3 status-ok';
+      check.textContent = `The stock log adds up to On hand: ${qty(data.logTotal)} ${data.item.Unit}.`;
+    } else {
+      check.className = 'small mb-3 status-bad';
+      check.textContent = `The stock log adds up to ${qty(data.logTotal)} but On hand is ${qty(data.item.OnHand)}. A movement is missing from the log. Ask the warehouse to check it.`;
+    }
+
+    historyRows.replaceChildren();
+    for (const r of data.rows) {
+      // The last column shows the document number or reason, and the project, when there is one.
+      const details = [];
+      if (r.Note) details.push(r.Note);
+      if (r.ProjectCode) details.push(r.ProjectCode);
+      historyRows.append(h('tr', null,
+        h('td', { class: 'text-nowrap' }, r.CreatedAt.slice(0, 16)),
+        h('td', { class: 'text-nowrap' }, MOVEMENT_LABELS[r.TxType] || r.TxType),
+        h('td', { class: 'num' }, signed(r.Quantity)),
+        h('td', { class: 'num' }, qty(r.OnHandAfter)),
+        h('td', null, r.CreatedByName),
+        h('td', null, details.join(' · '))));
+    }
     document.getElementById('history-empty').hidden = data.rows.length > 0;
     document.getElementById('history-more').hidden = !data.truncated;
   } catch (err) {
@@ -151,7 +213,9 @@ async function openHistory(item) {
 }
 
 async function load() {
-  items = await api(canEdit ? '/api/items?all=1' : '/api/items');
+  let url = '/api/items';
+  if (canEdit) url = '/api/items?all=1'; // editors also see inactive items
+  items = await api(url);
   render();
 }
 

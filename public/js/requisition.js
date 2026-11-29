@@ -14,35 +14,62 @@ function info(rf) {
   ];
   if (rf.ReturnReason) pairs.push(['Last return reason', rf.ReturnReason]);
   if (rf.RevisionCount > 0) pairs.push(['Revisions', String(rf.RevisionCount)]);
-  return h('dl', { class: 'info-grid' }, pairs.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)]));
+  const box = h('dl', { class: 'info-grid' });
+  for (const pair of pairs) {
+    const label = pair[0];
+    const value = pair[1];
+    box.append(h('dt', null, label), h('dd', null, value));
+  }
+  return box;
 }
 
 const STOCK_STATUSES = ['approved', 'partly_fulfilled', 'fulfilled'];
 
 function linesTable(rf) {
-  const showStock = STOCK_STATUSES.includes(rf.Status);
+  const showStock = STOCK_STATUSES.includes(rf.Status); // the stock columns only mean something after approval
+
+  const headRow = h('tr', null,
+    h('th', null, 'Code'), h('th', null, 'Description'), h('th', null, 'Unit'), h('th', { class: 'num' }, 'Quantity'));
+  if (showStock) {
+    headRow.append(
+      h('th', { class: 'num' }, 'Reserved'),
+      h('th', { class: 'num' }, 'Issued'),
+      h('th', { class: 'num' }, 'Short'));
+  }
+
+  const body = h('tbody', null);
+  for (const l of rf.lines) {
+    const row = h('tr', null,
+      h('td', null, l.Code), h('td', null, l.Description), h('td', null, l.Unit), h('td', { class: 'num' }, qty(l.Quantity)));
+    if (showStock) {
+      let short = qty(l.QtyShort);
+      if (Number(l.QtyShort) > 0) short = h('strong', { class: 'status-bad' }, short); // show a shortage in red
+      row.append(
+        h('td', { class: 'num' }, qty(l.QtyReserved)),
+        h('td', { class: 'num' }, qty(l.QtyIssued)),
+        h('td', { class: 'num' }, short));
+    }
+    body.append(row);
+  }
+
   return h('div', { class: 'panel table-responsive mt-4' },
     h('table', { class: 'table mb-0' },
-      h('thead', null, h('tr', null,
-        h('th', null, 'Code'), h('th', null, 'Description'), h('th', null, 'Unit'), h('th', { class: 'num' }, 'Quantity'),
-        showStock ? h('th', { class: 'num' }, 'Reserved') : null,
-        showStock ? h('th', { class: 'num' }, 'Issued') : null,
-        showStock ? h('th', { class: 'num' }, 'Short') : null)),
-      h('tbody', null, rf.lines.map((l) => h('tr', null,
-        h('td', null, l.Code), h('td', null, l.Description), h('td', null, l.Unit), h('td', { class: 'num' }, qty(l.Quantity)),
-        showStock ? h('td', { class: 'num' }, qty(l.QtyReserved)) : null,
-        showStock ? h('td', { class: 'num' }, qty(l.QtyIssued)) : null,
-        showStock ? h('td', { class: 'num' }, Number(l.QtyShort) > 0 ? h('strong', { class: 'status-bad' }, qty(l.QtyShort)) : qty(l.QtyShort)) : null)))));
+      h('thead', null, headRow),
+      body));
 }
 
 function stockNote(rf) {
   if (!STOCK_STATUSES.includes(rf.Status)) return null;
   if (rf.Status === 'fulfilled') return h('p', { class: 'hint mt-2 mb-0' }, 'All items were issued. This requisition is closed.');
-  const short = rf.lines.filter((l) => Number(l.QtyShort) > 0).length;
+  let short = 0; // how many lines are short of stock
+  for (const l of rf.lines) {
+    if (Number(l.QtyShort) > 0) short += 1;
+  }
   if (short === 0) return h('p', { class: 'hint mt-2 mb-0' }, 'All items are reserved for this project.');
   // A purchase requisition already exists, so the Document Trail shows its number and status instead.
   if (rf.purchaseRequisitions.length > 0) return null;
-  const itemWords = short === 1 ? '1 item is' : `${short} items are`;
+  let itemWords = `${short} items are`;
+  if (short === 1) itemWords = '1 item is';
   return h('p', { class: 'hint mt-2 mb-0' }, `${itemWords} short of stock. A purchase requisition is needed for the shortage.`);
 }
 
@@ -86,29 +113,43 @@ function documentTrail(rf) {
 }
 
 function slipsPanel(rf) {
-  if (!rf.slips || !rf.slips.length) return null;
+  if (!rf.slips || rf.slips.length === 0) return null;
+  const body = h('tbody', null);
+  for (const sl of rf.slips) {
+    body.append(h('tr', null,
+      h('td', null, h('a', { href: `/slip.html?id=${sl.SlipId}` }, sl.SlipNumber)),
+      h('td', null, slipBadge(sl.Status)),
+      h('td', null, sl.PreparedAt)));
+  }
   return h('div', null,
     h('h2', { class: 'h6 mt-4' }, 'Issuance slips'),
     h('div', { class: 'panel table-responsive' },
       h('table', { class: 'table mb-0' },
         h('thead', null, h('tr', null, h('th', null, 'Slip'), h('th', null, 'Status'), h('th', null, 'Prepared'))),
-        h('tbody', null, rf.slips.map((sl) => h('tr', null,
-          h('td', null, h('a', { href: `/slip.html?id=${sl.SlipId}` }, sl.SlipNumber)),
-          h('td', null, slipBadge(sl.Status)),
-          h('td', null, sl.PreparedAt)))))));
+        body)));
 }
 
 function historyTable(rf) {
+  const body = h('tbody', null);
+  for (const e of rf.history) {
+    let change;
+    if (e.FromStatus) {
+      change = `${STATUS_LABELS[e.FromStatus]} to ${STATUS_LABELS[e.ToStatus]}`;
+    } else {
+      change = `Filed as ${STATUS_LABELS[e.ToStatus].toLowerCase()}`;
+    }
+    body.append(h('tr', null,
+      h('td', null, e.ChangedAt),
+      h('td', null, e.ChangedByName),
+      h('td', null, change),
+      h('td', null, e.Reason || '')));
+  }
   return h('div', null,
     h('h2', { class: 'h6 mt-4' }, 'History'),
     h('div', { class: 'panel table-responsive' },
       h('table', { class: 'table mb-0' },
         h('thead', null, h('tr', null, h('th', null, 'When'), h('th', null, 'Who'), h('th', null, 'Change'), h('th', null, 'Reason'))),
-        h('tbody', null, rf.history.map((e) => h('tr', null,
-          h('td', null, e.ChangedAt),
-          h('td', null, e.ChangedByName),
-          h('td', null, e.FromStatus ? `${STATUS_LABELS[e.FromStatus]} to ${STATUS_LABELS[e.ToStatus]}` : `Filed as ${STATUS_LABELS[e.ToStatus].toLowerCase()}`),
-          h('td', null, e.Reason || '')))))));
+        body)));
 }
 
 async function act(path, body, confirmText) {
@@ -133,7 +174,13 @@ function actions(rf) {
       h('button', { class: 'btn btn-outline-secondary mt-2', type: 'button', onclick: () => act('return', { reason: reason.value }) }, 'Return with reason'));
   }
   if (user.role === 'owner' && rf.Status === 'approved') {
-    const released = (rf.slips || []).find((sl) => sl.Status === 'released');
+    let released = null; // the slip already handed to the requestor, if there is one
+    for (const sl of rf.slips || []) {
+      if (sl.Status === 'released') {
+        released = sl;
+        break;
+      }
+    }
     if (released) {
       return h('div', { class: 'panel p-3 mt-4' },
         h('p', { class: 'mb-0' }, `${released.SlipNumber} was already released to the requestor, so this requisition cannot be cancelled now.`));
@@ -153,14 +200,17 @@ function actions(rf) {
         onclick: () => act('cancel', {}, 'Cancel this requisition? It stays on file but cannot be reopened.') }, 'Cancel requisition'));
   }
   if (user.role === 'foreman' && rf.Status === 'returned' && rf.RequestedBy === user.id) {
+    let message = 'This requisition was already revised once, so it can only be cancelled. File a new one if you still need the items.';
+    const buttons = h('div', { class: 'd-flex gap-2' });
+    if (rf.canRevise) {
+      message = 'The owner returned this requisition. Revise it and send it again, or cancel it.';
+      buttons.append(h('a', { class: 'btn btn-ximon', href: `/rf-form.html?id=${rf.RequisitionId}` }, 'Revise and resubmit'));
+    }
+    buttons.append(h('button', { class: 'btn btn-outline-secondary', type: 'button',
+      onclick: () => act('cancel', {}, 'Cancel this requisition? It stays on file but cannot be reopened.') }, 'Cancel requisition'));
     return h('div', { class: 'panel p-3 mt-4' },
-      h('p', { class: 'mb-2' }, rf.canRevise
-        ? 'The owner returned this requisition. Revise it and send it again, or cancel it.'
-        : 'This requisition was already revised once, so it can only be cancelled. File a new one if you still need the items.'),
-      h('div', { class: 'd-flex gap-2' },
-        rf.canRevise ? h('a', { class: 'btn btn-ximon', href: `/rf-form.html?id=${rf.RequisitionId}` }, 'Revise and resubmit') : null,
-        h('button', { class: 'btn btn-outline-secondary', type: 'button',
-          onclick: () => act('cancel', {}, 'Cancel this requisition? It stays on file but cannot be reopened.') }, 'Cancel requisition')));
+      h('p', { class: 'mb-2' }, message),
+      buttons);
   }
   return null;
 }
@@ -169,8 +219,8 @@ async function load() {
   showError(errorBox, '');
   try {
     const rf = await api(`/api/requisitions/${encodeURIComponent(id)}`);
-    // filter(Boolean): replaceChildren would print the word "null" for a missing block
-    content.replaceChildren(...[
+    // Each function builds one part of the page. Some give back null when there is nothing to show.
+    const blocks = [
       h('div', { class: 'd-flex align-items-center gap-3 mb-3' }, h('h1', { class: 'h5 mb-0' }, rf.RfNumber), statusBadge(rf.Status)),
       h('div', { class: 'panel p-3' }, info(rf)),
       linesTable(rf),
@@ -179,7 +229,11 @@ async function load() {
       slipsPanel(rf),
       actions(rf),
       historyTable(rf),
-    ].filter(Boolean));
+    ];
+    content.replaceChildren();
+    for (const block of blocks) {
+      if (block) content.append(block); // skip null, or the page would print the word "null"
+    }
   } catch (err) {
     content.replaceChildren();
     showError(errorBox, err.message);
@@ -188,7 +242,10 @@ async function load() {
 
 async function start() {
   user = await startPage(['owner', 'foreman']);
-  if (!id) { showError(errorBox, 'No requisition chosen.'); return; }
+  if (!id) {
+    showError(errorBox, 'No requisition chosen.');
+    return;
+  }
   await load();
 }
 
